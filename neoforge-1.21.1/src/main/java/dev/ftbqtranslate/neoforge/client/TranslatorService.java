@@ -11,6 +11,16 @@ import dev.ftbqtranslate.core.engine.OpenAiChatBackend;
 import dev.ftbqtranslate.core.engine.TranslationBackend;
 import dev.ftbqtranslate.core.glossary.GlossaryIndex;
 import dev.ftbqtranslate.core.markup.TagSyntax;
+import dev.ftbqtranslate.core.runtime.Artifact;
+import dev.ftbqtranslate.core.runtime.Consent;
+import dev.ftbqtranslate.core.runtime.Downloader;
+import dev.ftbqtranslate.core.runtime.LlamaServerProcess;
+import dev.ftbqtranslate.core.runtime.ManagedServerBackend;
+import dev.ftbqtranslate.core.runtime.ModelCatalog;
+import dev.ftbqtranslate.core.runtime.Platform;
+import dev.ftbqtranslate.core.runtime.RuntimeCatalog;
+import dev.ftbqtranslate.core.runtime.RuntimeInstaller;
+import dev.ftbqtranslate.core.runtime.ServerRegistry;
 import dev.ftbqtranslate.core.schedule.TranslationScheduler;
 import dev.ftbqtranslate.neoforge.TranslateConfig;
 import org.jetbrains.annotations.Nullable;
@@ -20,6 +30,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
@@ -34,7 +45,9 @@ import java.util.concurrent.Executors;
 public final class TranslatorService {
     private static final Logger LOG = LogUtils.getLogger();
 
+    private final Path home;
     private final Path cacheFile;
+    private final Path serverLog;
     private final ExecutorService io = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "ftbqtranslate-io");
         t.setDaemon(true);
@@ -51,12 +64,30 @@ public final class TranslatorService {
                          TranslatorSettings settings, QuestTextTranslator quests) {
     }
 
-    public TranslatorService(Path cacheFile) {
-        this.cacheFile = cacheFile;
+    /**
+     * @param home      shared folder (cache, runtime, models)
+     * @param serverLog llama-server output; per game instance, since several may run a server
+     */
+    public TranslatorService(Path home, Path serverLog) {
+        this.home = home;
+        this.cacheFile = SharedPaths.cacheFile(home);
+        this.serverLog = serverLog;
     }
 
-    public static TranslatorService createDefault() {
-        return new TranslatorService(SharedPaths.cacheFile(SharedPaths.home()));
+    public static TranslatorService createDefault(Path gameDir) {
+        return new TranslatorService(SharedPaths.home(), gameDir.resolve("logs").resolve("ftbqtranslate-llama-server.log"));
+    }
+
+    /** The shared folder (cache, runtime, models). */
+    public Path home() {
+        return home;
+    }
+
+    /** The mod-run server of the current config, if the translator was built in MANAGED mode. */
+    @Nullable
+    public ManagedServerBackend managed() {
+        Built b = built;
+        return b != null && b.backend instanceof ManagedServerBackend m ? m : null;
     }
 
     /** Starts loading the cache (once). The future completes on the io thread. */
@@ -112,6 +143,9 @@ public final class TranslatorService {
             } else {
                 if (b != null) {
                     b.scheduler.close();
+                    // stopping a server waits for the process: never on the render thread
+                    TranslationBackend old = b.backend;
+                    io.execute(() -> closeBackend(old));
                 }
                 scheduler = new TranslationScheduler(TranslateConfig.MAX_CONCURRENT.get());
                 backend = createBackend();
@@ -124,11 +158,39 @@ public final class TranslatorService {
     }
 
     private static String backendKey() {
+        if (TranslateConfig.MODE.get() == TranslateConfig.Mode.MANAGED) {
+            return "managed|" + TranslateConfig.MODEL.get() + "|" + TranslateConfig.ACCELERATOR.get() + "|"
+                    + TranslateConfig.GPU_LAYERS.get() + "|" + TranslateConfig.IDLE_MINUTES.get() + "|"
+                    + TranslateConfig.MAX_CONCURRENT.get();
+        }
         return TranslateConfig.SERVER_API.get() + "|" + TranslateConfig.SERVER_URL.get().strip() + "|"
                 + TranslateConfig.SERVER_MODEL.get().strip() + "|" + TranslateConfig.MAX_CONCURRENT.get();
     }
 
-    private static TranslationBackend createBackend() {
+    private TranslationBackend createBackend() {
+        if (TranslateConfig.MODE.get() == TranslateConfig.Mode.MANAGED) {
+            return createManaged();
+        }
+        return createExternal();
+    }
+
+    private ManagedServerBackend createManaged() {
+        Platform platform = Platform.current();
+        String size = TranslateConfig.MODEL.get();
+        Artifact model = ModelCatalog.find(size).orElseThrow();
+        RuntimeCatalog.RuntimeSpec runtime = RuntimeCatalog.find(platform, TranslateConfig.ACCELERATOR.get()).orElse(null);
+        int parallel = TranslateConfig.MAX_CONCURRENT.get();
+        ManagedServerBackend.Config config = new ManagedServerBackend.Config(runtime, model,
+                // 1024 tokens per slot: the largest request in a whole modpack was well under that
+                new LlamaServerProcess.Options(1024 * parallel, parallel, TranslateConfig.GPU_LAYERS.get(), true),
+                Duration.ofMinutes(TranslateConfig.IDLE_MINUTES.get()), Duration.ofMinutes(3));
+        RuntimeInstaller installer = new RuntimeInstaller(home, platform,
+                new Downloader(Downloader.defaultClient(), Duration.ofSeconds(60)));
+        return new ManagedServerBackend(config, installer, new ServerRegistry(home),
+                serverLog, () -> Consent.isGiven(home), platform.toString());
+    }
+
+    private static TranslationBackend createExternal() {
         String url = TranslateConfig.SERVER_URL.get().strip();
         URI uri;
         try {
@@ -154,12 +216,13 @@ public final class TranslatorService {
         }
     }
 
-    /** Flushes the cache. Called when the game shuts down. */
+    /** Stops the server and flushes the cache. Called when the game shuts down. */
     public synchronized void close() {
         Built b = built;
         built = null;
         if (b != null) {
             b.scheduler.close();
+            closeBackend(b.backend);
         }
         TranslationCache c = cache;
         if (c != null) {
@@ -170,6 +233,16 @@ public final class TranslatorService {
             }
         }
         io.shutdownNow();
+    }
+
+    private static void closeBackend(TranslationBackend backend) {
+        if (backend instanceof AutoCloseable c) {
+            try {
+                c.close();
+            } catch (Exception e) {
+                LOG.warn("Could not stop the translation backend", e);
+            }
+        }
     }
 
     /** Fails every request with a configuration error, so the overlay can show it. */

@@ -6,10 +6,12 @@ import dev.ftb.mods.ftbquests.quest.Quest;
 import dev.ftb.mods.ftbquests.quest.QuestObjectBase;
 import dev.ftb.mods.ftbquests.quest.reward.Reward;
 import dev.ftb.mods.ftbquests.quest.task.Task;
+import dev.ftbqtranslate.neoforge.client.DownloadConsentScreen;
 import dev.ftbqtranslate.neoforge.client.QuestTextHook;
 import dev.ftbqtranslate.neoforge.client.TranslateController;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
+import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.world.Difficulty;
@@ -46,7 +48,7 @@ import java.util.Locale;
 public final class DevTest {
     private static final Logger LOG = LogUtils.getLogger();
     private static final String WORLD = "ftbqt-devtest";
-    private static final int TIMEOUT_TICKS = 20 * 120;
+    private static final int TIMEOUT_TICKS = 20 * 600;
 
     private final TranslateController controller;
     private final String label = System.getProperty("ftbqtranslate.devtest.label", "run");
@@ -122,6 +124,18 @@ public final class DevTest {
                 wait = 10;
             }
             case 2 -> {
+                if (mc.screen instanceof DownloadConsentScreen consent) {
+                    shot(mc, name + "-0a-consent");
+                    Button accept = consent.children().stream()
+                            .filter(c -> c instanceof Button).map(c -> (Button) c).findFirst().orElseThrow();
+                    report.add("consent screen shown; accepting");
+                    accept.onPress();
+                    wait = 10;
+                    return;
+                }
+                if (waited == 40 || waited == 400) {
+                    shot(mc, name + "-0b-progress-" + waited);
+                }
                 if (controller.busy() && waited++ < TIMEOUT_TICKS) {
                     return;
                 }

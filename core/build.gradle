@@ -34,6 +34,10 @@ test {
     if (project.hasProperty('ftbq.lang')) {
         systemProperty 'ftbq.lang', project.property('ftbq.lang')
     }
+    // Optional: a shared folder with llama.cpp and the 2B model installed, for ManagedServerIT
+    if (project.hasProperty('ftbq.home')) {
+        systemProperty 'ftbq.home', project.property('ftbq.home')
+    }
     testLogging {
         events 'failed', 'skipped'
         exceptionFormat 'full'

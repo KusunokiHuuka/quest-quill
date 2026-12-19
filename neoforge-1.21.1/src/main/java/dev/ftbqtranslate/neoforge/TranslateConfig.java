@@ -1,5 +1,7 @@
 package dev.ftbqtranslate.neoforge;
 
+import dev.ftbqtranslate.core.runtime.Accelerator;
+import dev.ftbqtranslate.core.runtime.ModelCatalog;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 import java.util.List;
@@ -15,12 +17,17 @@ public final class TranslateConfig {
         OPENAI
     }
 
+    public enum Mode {
+        MANAGED,
+        EXTERNAL
+    }
+
     public enum Form {
         POLITE,
         PLAIN
     }
 
-    private static final List<String> MODEL_SIZES = List.of("0.8b", "2b", "8b");
+    private static final List<String> MODEL_SIZES = ModelCatalog.SIZES;
 
     public static final ModConfigSpec SPEC;
 
@@ -28,7 +35,11 @@ public final class TranslateConfig {
     public static final ModConfigSpec.ConfigValue<String> TARGET_LANGUAGE;
     public static final ModConfigSpec.BooleanValue AUTO_SHOW_CACHED;
     public static final ModConfigSpec.EnumValue<Form> FORM;
+    public static final ModConfigSpec.EnumValue<Mode> MODE;
     public static final ModConfigSpec.ConfigValue<String> MODEL;
+    public static final ModConfigSpec.EnumValue<Accelerator> ACCELERATOR;
+    public static final ModConfigSpec.IntValue GPU_LAYERS;
+    public static final ModConfigSpec.IntValue IDLE_MINUTES;
     public static final ModConfigSpec.EnumValue<ServerApi> SERVER_API;
     public static final ModConfigSpec.ConfigValue<String> SERVER_URL;
     public static final ModConfigSpec.ConfigValue<String> SERVER_MODEL;
@@ -58,28 +69,48 @@ public final class TranslateConfig {
                 .defineEnum("form", Form.POLITE);
         b.pop();
 
-        b.push("server");
+        b.push("engine");
+        MODE = b.comment(
+                        "MANAGED: the mod downloads llama.cpp and the model (once, after asking) and runs",
+                        "         llama-server itself while you translate.",
+                        "EXTERNAL: use a server you run yourself (see the [external] section).")
+                .translation("ftbqtranslate.configuration.mode")
+                .defineEnum("mode", Mode.MANAGED);
         MODEL = b.comment(
-                        "PLaMo 3 Translate size the server runs. Part of the cache key, so translations",
-                        "made with one size are not shown for another.")
+                        "PLaMo 3 Translate size: 0.8b (0.6 GB, fastest), 2b (1.8 GB, default), 8b (5.3 GB, best).",
+                        "Part of the cache key, so translations made with one size are not shown for another.")
                 .translation("ftbqtranslate.configuration.model")
                 // not defineInList: its validator throws on a missing value (List.of().contains(null))
                 .define("model", "2b", o -> o instanceof String s && MODEL_SIZES.contains(s));
+        ACCELERATOR = b.comment(
+                        "MANAGED only. AUTO: Vulkan (any GPU) on Windows/Linux, Metal on macOS.",
+                        "CUDA: NVIDIA only, ~800 MB more to download, faster. CPU: no GPU (slow).")
+                .translation("ftbqtranslate.configuration.accelerator")
+                .defineEnum("accelerator", Accelerator.AUTO);
+        GPU_LAYERS = b.comment("MANAGED only. Model layers on the GPU (-ngl). Lower it if VRAM runs out; 0 = CPU only.")
+                .translation("ftbqtranslate.configuration.gpuLayers")
+                .defineInRange("gpuLayers", 99, 0, 999);
+        IDLE_MINUTES = b.comment("MANAGED only. Stop the server (and free its VRAM) after this many minutes without translating.")
+                .translation("ftbqtranslate.configuration.idleMinutes")
+                .defineInRange("idleMinutes", 5, 1, 120);
+        MAX_CONCURRENT = b.comment("Requests sent at once (llama-server --parallel).")
+                .translation("ftbqtranslate.configuration.maxConcurrent")
+                .defineInRange("maxConcurrent", 2, 1, 8);
+        b.pop();
+
+        b.push("external");
         SERVER_API = b.comment(
-                        "LLAMA_SERVER: llama-server (/completion).",
+                        "EXTERNAL only. LLAMA_SERVER: llama-server (/completion).",
                         "OPENAI: an OpenAI-compatible server (/v1/chat/completions), e.g. LM Studio.")
                 .translation("ftbqtranslate.configuration.serverApi")
                 .defineEnum("serverApi", ServerApi.LLAMA_SERVER);
-        SERVER_URL = b.comment("Server address. Start llama-server with the PLaMo 3 Translate GGUF, e.g.",
+        SERVER_URL = b.comment("EXTERNAL only. Server address. Start llama-server with the PLaMo 3 Translate GGUF, e.g.",
                         "  llama-server -m plamo-3-translate-2b-Q4_K_M.gguf -c 2048 --parallel 2 -ngl 99 --port 8080")
                 .translation("ftbqtranslate.configuration.serverUrl")
                 .define("serverUrl", "http://127.0.0.1:8080");
         SERVER_MODEL = b.comment("OPENAI only: the model name to send (as the server lists it).")
                 .translation("ftbqtranslate.configuration.serverModel")
                 .define("serverModel", "");
-        MAX_CONCURRENT = b.comment("Requests sent at once. Match llama-server's --parallel.")
-                .translation("ftbqtranslate.configuration.maxConcurrent")
-                .defineInRange("maxConcurrent", 2, 1, 8);
         b.pop();
 
         SPEC = b.build();
@@ -100,6 +131,6 @@ public final class TranslateConfig {
 
     /** The cache-key model id, matching the GGUF file name. */
     public static String modelId() {
-        return "plamo-3-translate-" + MODEL.get() + "-Q4_K_M";
+        return ModelCatalog.modelId(MODEL.get());
     }
 }

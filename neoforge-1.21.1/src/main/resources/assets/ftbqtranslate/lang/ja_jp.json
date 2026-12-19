@@ -1,7 +1,6 @@
 {
   "key.categories.ftbqtranslate": "FTB Quest Translate",
   "key.ftbqtranslate.translate": "クエストを翻訳 / 原文に戻す",
-
   "ftbqtranslate.overlay.progress": "翻訳中 %s/%s",
   "ftbqtranslate.msg.open_quest": "クエストを開いてから %s を押してください",
   "ftbqtranslate.msg.disabled": "FTB Quest Translate は設定で無効になっています",
@@ -12,12 +11,9 @@
   "ftbqtranslate.error.connect": "翻訳サーバーに接続できません (%s)",
   "ftbqtranslate.error.failed": "翻訳に失敗しました: %s",
   "ftbqtranslate.error.cache": "翻訳キャッシュを開けません: %s",
-
   "ftbqtranslate.configuration.title": "FTB Quest Translate",
   "ftbqtranslate.configuration.translation": "翻訳",
   "ftbqtranslate.configuration.translation.button": "翻訳...",
-  "ftbqtranslate.configuration.server": "翻訳サーバー",
-  "ftbqtranslate.configuration.server.button": "翻訳サーバー...",
   "ftbqtranslate.configuration.enabled": "有効",
   "ftbqtranslate.configuration.targetLanguage": "翻訳先の言語",
   "ftbqtranslate.configuration.targetLanguage.tooltip": "auto = ゲームの言語。ja_jp などを指定すると、ゲームは英語のままクエストだけ日本語で読めます",
@@ -28,5 +24,24 @@
   "ftbqtranslate.configuration.serverApi": "サーバー API",
   "ftbqtranslate.configuration.serverUrl": "サーバー URL",
   "ftbqtranslate.configuration.serverModel": "モデル名 (OpenAI API のみ)",
-  "ftbqtranslate.configuration.maxConcurrent": "同時リクエスト数"
+  "ftbqtranslate.configuration.maxConcurrent": "同時リクエスト数",
+  "ftbqtranslate.overlay.downloading": "%s をダウンロード中: %s%% (%s / %s)",
+  "ftbqtranslate.overlay.verifying": "%s を検証中: %s%%",
+  "ftbqtranslate.overlay.extracting": "%s を展開中...",
+  "ftbqtranslate.overlay.starting": "翻訳エンジンを起動中...",
+  "ftbqtranslate.error.engine": "翻訳エンジンのエラー: %s",
+  "ftbqtranslate.error.unsupported": "この環境 (%s) では内蔵の翻訳エンジンを使えません。設定で mode = EXTERNAL にして、自分でサーバーを起動してください",
+  "ftbqtranslate.consent.title": "翻訳エンジンをダウンロードしますか？",
+  "ftbqtranslate.consent.body": "クエストの翻訳に使う次のファイルをダウンロードします (合計 %1$s)。\n\n・PLaMo 3 Translate %2$s (Preferred Networks、%3$s)\n・llama.cpp %4$s (MIT License)\n\n保存先: %5$s\n(この PC の他の Minecraft インスタンスと共有します)\n\nダウンロード後の翻訳はすべてこの PC の中で行われ、クエストの文章が外部に送られることはありません。\n「同意してダウンロード」を押すと、モデルのライセンス (%3$s) に同意したものとみなします。",
+  "ftbqtranslate.consent.accept": "同意してダウンロード",
+  "ftbqtranslate.consent.license": "ライセンスを読む",
+  "ftbqtranslate.configuration.engine": "翻訳エンジン",
+  "ftbqtranslate.configuration.engine.button": "翻訳エンジン...",
+  "ftbqtranslate.configuration.external": "外部サーバー",
+  "ftbqtranslate.configuration.external.button": "外部サーバー...",
+  "ftbqtranslate.configuration.mode": "エンジン",
+  "ftbqtranslate.configuration.mode.tooltip": "MANAGED: Mod がエンジンをダウンロードして動かします。EXTERNAL: 自分で起動したサーバーを使います",
+  "ftbqtranslate.configuration.accelerator": "GPU の種類",
+  "ftbqtranslate.configuration.gpuLayers": "GPU に載せる層の数",
+  "ftbqtranslate.configuration.idleMinutes": "使わないとき停止するまでの時間 (分)"
 }

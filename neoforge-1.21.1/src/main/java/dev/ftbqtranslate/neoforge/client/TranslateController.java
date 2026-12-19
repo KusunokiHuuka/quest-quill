@@ -20,6 +20,9 @@ import dev.ftbqtranslate.core.display.DisplayState;
 import dev.ftbqtranslate.core.engine.BackendException;
 import dev.ftbqtranslate.core.markup.Markup;
 import dev.ftbqtranslate.core.markup.TagSyntax;
+import dev.ftbqtranslate.core.runtime.Consent;
+import dev.ftbqtranslate.core.runtime.ManagedServerBackend;
+import dev.ftbqtranslate.core.runtime.Platform;
 import dev.ftbqtranslate.core.schedule.TranslationScheduler.Priority;
 import dev.ftbqtranslate.neoforge.TranslateConfig;
 import dev.ftbqtranslate.neoforge.mixin.BaseScreenAccessor;
@@ -39,6 +42,7 @@ import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
+import java.io.IOException;
 import java.net.ConnectException;
 import java.net.http.HttpConnectTimeoutException;
 import java.util.ArrayList;
@@ -117,6 +121,10 @@ public final class TranslateController {
         }
         long now = Util.getMillis();
         List<Component> lines = new ArrayList<>(3);
+        Component engine = engineStatus();
+        if (engine != null) {
+            lines.add(engine);
+        }
         if (total > done) {
             lines.add(Component.translatable("ftbqtranslate.overlay.progress", done, total));
         }
@@ -255,11 +263,49 @@ public final class TranslateController {
 
         DisplayState.KeyAction action = QuestTextHook.state(quest.id)
                 .onKey(TranslateConfig.AUTO_SHOW_CACHED.get(), missing);
+        if (action.translateMissing() && !engineReady(qs)) {
+            return;
+        }
         QuestTextHook.setState(quest.id, action.next());
         dirtyQuests.add(quest.id);
         if (action.translateMissing()) {
             submit(quest, fields, qt);
         }
+    }
+
+    /**
+     * MANAGED mode: the engine can run here, and the player agreed to any download it needs. When
+     * a download is needed and not agreed yet, asks, and presses the key again after "agree".
+     */
+    private boolean engineReady(QuestScreen qs) {
+        ManagedServerBackend managed = service.managed();
+        if (managed == null) {
+            return true;
+        }
+        if (!managed.isSupported()) {
+            error(Component.translatable("ftbqtranslate.error.unsupported", Platform.current().toString()));
+            return false;
+        }
+        long bytes = managed.bytesToDownload();
+        if (bytes == 0 || Consent.isGiven(service.home())) {
+            return true;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        Screen bookScreen = mc.screen;
+        mc.setScreen(new DownloadConsentScreen(bookScreen, TranslateConfig.MODEL.get(), bytes, service.home(), () -> {
+            try {
+                Consent.give(service.home());
+            } catch (IOException e) {
+                LOG.error("Could not record the download consent", e);
+                error(Component.translatable("ftbqtranslate.error.failed", rootMessage(e)));
+                return;
+            }
+            QuestScreen again = questScreen(mc.screen);
+            if (again != null) {
+                onTranslateKey(again);
+            }
+        }));
+        return false;
     }
 
     /** Re-runs the key once the cache is loaded, if the same quest is still open. */
@@ -365,11 +411,32 @@ public final class TranslateController {
             // the server is likely down: drop what is still queued instead of failing one by one
             service.cancel(group);
         }
-        if (isConnectionError(e)) {
+        if (service.managed() != null) {
+            error(Component.translatable("ftbqtranslate.error.engine", rootMessage(e)));
+        } else if (isConnectionError(e)) {
             error(Component.translatable("ftbqtranslate.error.connect", TranslateConfig.SERVER_URL.get()));
         } else {
             error(Component.translatable("ftbqtranslate.error.failed", rootMessage(e)));
         }
+    }
+
+    /** Download / start progress of the managed server, or null when there is nothing to show. */
+    @Nullable
+    private Component engineStatus() {
+        ManagedServerBackend managed = service.managed();
+        if (managed == null) {
+            return null;
+        }
+        ManagedServerBackend.Status st = managed.status();
+        int pct = st.total() > 0 ? (int) (st.done() * 100 / st.total()) : 0;
+        return switch (st.phase()) {
+            case DOWNLOADING -> Component.translatable("ftbqtranslate.overlay.downloading", st.detail(), pct,
+                    DownloadConsentScreen.formatBytes(st.done()), DownloadConsentScreen.formatBytes(st.total()));
+            case VERIFYING -> Component.translatable("ftbqtranslate.overlay.verifying", st.detail(), pct);
+            case EXTRACTING -> Component.translatable("ftbqtranslate.overlay.extracting", st.detail());
+            case STARTING -> Component.translatable("ftbqtranslate.overlay.starting");
+            default -> null;
+        };
     }
 
     // ---- target-language table ----

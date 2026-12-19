@@ -1,7 +1,6 @@
 {
   "key.categories.ftbqtranslate": "FTB Quest Translate",
   "key.ftbqtranslate.translate": "Translate quest / show original",
-
   "ftbqtranslate.overlay.progress": "Translating %s/%s",
   "ftbqtranslate.msg.open_quest": "Open a quest, then press %s",
   "ftbqtranslate.msg.disabled": "FTB Quest Translate is turned off in its config",
@@ -12,14 +11,11 @@
   "ftbqtranslate.error.connect": "Cannot reach the translation server at %s",
   "ftbqtranslate.error.failed": "Translation failed: %s",
   "ftbqtranslate.error.cache": "Cannot open the translation cache: %s",
-
   "ftbqtranslate.configuration.title": "FTB Quest Translate",
   "ftbqtranslate.configuration.section.ftbqtranslate.client.toml": "FTB Quest Translate",
   "ftbqtranslate.configuration.section.ftbqtranslate.client.toml.title": "FTB Quest Translate",
   "ftbqtranslate.configuration.translation": "Translation",
   "ftbqtranslate.configuration.translation.button": "Translation...",
-  "ftbqtranslate.configuration.server": "Translation server",
-  "ftbqtranslate.configuration.server.button": "Translation server...",
   "ftbqtranslate.configuration.enabled": "Enabled",
   "ftbqtranslate.configuration.targetLanguage": "Target language",
   "ftbqtranslate.configuration.targetLanguage.tooltip": "\"auto\" = the game language, or a locale such as ja_jp to read quests in Japanese while playing in English.",
@@ -30,5 +26,24 @@
   "ftbqtranslate.configuration.serverApi": "Server API",
   "ftbqtranslate.configuration.serverUrl": "Server URL",
   "ftbqtranslate.configuration.serverModel": "Model name (OpenAI API only)",
-  "ftbqtranslate.configuration.maxConcurrent": "Concurrent requests"
+  "ftbqtranslate.configuration.maxConcurrent": "Concurrent requests",
+  "ftbqtranslate.overlay.downloading": "Downloading %s: %s%% (%s / %s)",
+  "ftbqtranslate.overlay.verifying": "Checking %s: %s%%",
+  "ftbqtranslate.overlay.extracting": "Unpacking %s...",
+  "ftbqtranslate.overlay.starting": "Starting the translation engine...",
+  "ftbqtranslate.error.engine": "Translation engine error: %s",
+  "ftbqtranslate.error.unsupported": "No built-in translation engine for this computer (%s). Set mode = EXTERNAL and run your own server.",
+  "ftbqtranslate.consent.title": "Download the translation engine?",
+  "ftbqtranslate.consent.body": "Translating quests needs these downloads (%1$s in total):\n\n- PLaMo 3 Translate %2$s by Preferred Networks (%3$s)\n- llama.cpp %4$s (MIT License)\n\nSaved to: %5$s\n(shared with the other Minecraft instances on this computer)\n\nAfter that, everything is translated on this computer; quest text is never sent anywhere.\nBy choosing \"Agree and download\" you accept the model's license (%3$s).",
+  "ftbqtranslate.consent.accept": "Agree and download",
+  "ftbqtranslate.consent.license": "Read the license",
+  "ftbqtranslate.configuration.engine": "Translation engine",
+  "ftbqtranslate.configuration.engine.button": "Translation engine...",
+  "ftbqtranslate.configuration.external": "External server",
+  "ftbqtranslate.configuration.external.button": "External server...",
+  "ftbqtranslate.configuration.mode": "Engine",
+  "ftbqtranslate.configuration.mode.tooltip": "MANAGED: the mod downloads and runs the engine. EXTERNAL: use your own server.",
+  "ftbqtranslate.configuration.accelerator": "GPU backend",
+  "ftbqtranslate.configuration.gpuLayers": "GPU layers",
+  "ftbqtranslate.configuration.idleMinutes": "Stop engine after idle (minutes)"
 }

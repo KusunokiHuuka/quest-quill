@@ -17,7 +17,8 @@ Translate running locally. Nothing is sent to an external service.
 core/             Minecraft-independent Java 21 (unit tested). Shared by every port.
   markup/         FTB text formats -> tagged text for the model -> rebuilt line
   prompt/         PFML3 prompt (PLaMo 3's native format), language codes
-  engine/         HTTP backends (llama-server, OpenAI-compatible chat). Phase 3: process management
+  engine/         HTTP backends (llama-server, OpenAI-compatible chat)
+  runtime/        Phase 3: pinned downloads, install, llama-server process, managed backend
   cache/          JSONL translation cache
   glossary/       mod item/block names (en -> ja) matched per line
   schedule/       priority queue with bounded concurrency
@@ -190,32 +191,63 @@ it in game:
   English names verbatim (PHASE0-style, 2B and 0.8B). If it is unreliable, protect names as atoms
   instead.
 
-## Inference server (Phase 3)
+## Inference server (Phase 3: done)
+
+`core/runtime/` (Minecraft-independent, unit tested; `ManagedServerIT` runs it against a real
+llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[engine] mode`:
+`MANAGED` (default) or `EXTERNAL` (own llama-server / LM Studio, `[external]` section).
 
 - Default model 2B Q4_K_M; 8B and 0.8B selectable (`pfnet/plamo-3-translate-{size}-GGUF`).
   See [PHASE0.md](PHASE0.md) for the numbers behind every default here.
-- Official llama.cpp build, pinned to a tested release (never "latest"); tested: `b13513`.
-  Vulkan by default (29 MB, any GPU); CUDA (388 MB + 373 MB cudart: ~3x prompt speed, +18%
-  generation, no first-request shader compile) and CPU selectable.
-- Downloads go to the shared folder, are checksum-verified against Hugging Face's LFS SHA-256,
-  resume with HTTP Range, and need consent first (size + PLaMo Community License).
-- `llama-server -m … --host 127.0.0.1 --port <free> -c 2048 --parallel 2 -ngl 99 --no-webui
-  --prio -1`. `-c` is shared by the slots; the largest request in the whole pack was well under
-  1,024 tokens (see PHASE0.md).
-- After `/health` answers, send one tiny request: the first request after start compiles Vulkan
-  shaders (0.7–2 s), better spent before the player presses `G`.
-- Verified: `/completion` adds BOS and parses `<|plamo:*|>` as special tokens; the chat endpoint
-  with the raw prompt gives identical output.
-- Stops after 5 idle minutes (frees VRAM) and with the game. A pid file cleans up a server left
-  by a crash; before killing it, `ProcessHandle` must confirm the pid is still `llama-server`
-  (pids get reused).
-- Option to use an external OpenAI-compatible server instead (LM Studio, own llama-server).
+- Official llama.cpp build, pinned to a tested release (never "latest"): `b13513`
+  (`RuntimeCatalog`). Every archive and model has its SHA-256 pinned in code (GitHub's asset
+  digests, Hugging Face's LFS hashes); nothing is used unless it matches.
+  | accelerator | Windows x64 | Linux x64 | macOS arm64 |
+  |---|---|---|---|
+  | `AUTO` / `VULKAN` | vulkan zip (30 MB) | vulkan tar.gz | Metal build |
+  | `CUDA` | cuda 12.4 + cudart (~800 MB) | cuda 12.8 + cudart | — |
+  | `CPU` | cpu zip, `-ngl 0` | cpu tar.gz | same build, `-ngl 0` |
+  Windows/Linux arm64 have Vulkan and CPU builds; other platforms must use `EXTERNAL`.
+- Shared folder (`SharedPaths`): `runtime/<build>-<variant>/` (+ `install.properties`: build,
+  archive hashes, server path), `runtime/dl/` (archives while installing, deleted after),
+  `models/<file>.gguf` (+ `.verified`: hash, size, mtime, so a 5 GB model is hashed once),
+  `download-consent.txt`, `servers/<game pid>.pid`, `cache/`.
+- `Downloader`: `.part` file resumed with HTTP Range (restarts if the server ignores Range),
+  SHA-256 while downloading, stall watchdog (60 s without bytes → reconnect and resume), up to 4
+  attempts; a hash mismatch deletes the file and is never retried. A file that is already
+  present with the right size is hashed instead of downloaded (this is how an existing model is
+  adopted). Free disk space is checked first (download + 10% + 200 MB).
+- `Archives`: zip and a minimal tar.gz reader (ustar, GNU long names, pax paths, symlinks, exec
+  bits). Entries and symlinks that would leave the target folder are rejected. Extraction goes
+  to a temp folder that is renamed into place, so a half-extracted runtime is never used.
+- Consent: before the first download the quest book shows what will be downloaded (only the
+  missing bytes), where to, and the model license (PLaMo Community License, link button).
+  Agreeing writes `download-consent.txt` in the shared folder: asked once per computer. Nothing
+  is asked when the files are already there.
+- `llama-server -m … --host 127.0.0.1 --port <free> -c <1024 × slots> --parallel <slots>
+  -ngl <gpuLayers, 99> --no-webui --prio -1`, started on the first request after `G`, never
+  before: opening the quest book does not touch the GPU. Requests made while it installs or
+  starts wait for it; the overlay shows "downloading 45% (812 MB / 1.7 GB)", "checking",
+  "unpacking", "starting".
+- After `/health` answers 200, one tiny request warms it up (Vulkan shader compile).
+- Stops after `idleMinutes` (default 5) without requests, freeing VRAM, and with the game
+  (`GameShuttingDownEvent`, plus a JVM shutdown hook). A server that dies is restarted by the
+  next request; a failed start is not retried for 10 s, so one `G` does not start it 20 times.
+- Crash cleanup: each game writes `servers/<game pid>.pid` with its server's pid. Before
+  starting, servers whose game process is gone are stopped, but only after `ProcessHandle`
+  confirms the pid is still a `llama-server` (pids get reused). Several game instances can each
+  run their own server.
+- Server output: `<game dir>/logs/ftbqtranslate-llama-server.log` (per instance).
+- Verified in game (`runDevtest`, label `managed`): consent screen → 30 MB runtime download → 2B
+  model adopted by hashing → start → translations, ~8 s from `G` to the first text on an RTX
+  4070 Ti SUPER; second launch starts without any prompt. `ManagedServerIT`: idle stop after 4 s,
+  restart on demand, close stops the server, an orphaned server of a "crashed game" is stopped.
 
 ## Phases
 
 0. **done** ([PHASE0.md](PHASE0.md), `bench/`). Open: VRAM next to a running game (needs the
    player).
-1. **core** — done. `gradlew :core:test` (94 tests). With
+1. **core** — done. `gradlew :core:test` (117 tests, plus opt-in corpus and real-server tests). With
    `-Pftbq.lang=<en_us.snbt>` it also round-trips a whole modpack (Continuum 2: 4,596 lines, all
    rendering identically; 4,268 of 4,270 legacy lines byte-identical). Checked end to end against
    PLaMo 3 2B on the whole pack in Phase 0: 4,281 of 4,282 lines translated with tags intact.
@@ -224,7 +256,8 @@ it in game:
    NeoForge's generic config screen. Checked in game with `gradlew :neoforge-1.21.1:runDevtest`
    (see "In-game check" below) against PLaMo 3 2B: English game + `ja_jp` target, Japanese game,
    a partial official `ja_jp`, `autoShowCached` off, and a stopped server.
-3. Managed server: download, start, idle stop.
+3. **Managed server** — done. Pinned llama.cpp + model download with consent, resume and SHA-256
+   checks, start on first `G`, warm-up, idle stop, crash cleanup, progress overlay.
 4. Glossary from language files (with `itemNames`), `Shift+G`, `Ctrl+G`, config screen, overrides.
 5. Optional `lang/ja_jp.snbt` export so pack authors can ship translations; ports.
 
@@ -242,5 +275,8 @@ translation, screenshots again, presses `G` again, and writes what the book show
 - `options.txt` (`lang:`), `config/ftbqtranslate-client.toml` in `run/devtest` select the case.
 - Properties: `-Pdevtest.quests=<hex ids>`, `-Pdevtest.count=3`, `-Pdevtest.label=<name>`,
   `-Pdevtest.home=<dir>` (translation cache, default `run/devtest-home`, never the shared one).
-- Needs a server at `serverUrl`, e.g. llama-server with the 2B GGUF on port 8080.
+- `MANAGED` mode (default) installs into `run/devtest-home`: the first run shows the consent screen
+  (the test accepts it) and downloads. Hard-link an existing model into
+  `run/devtest-home/models/` to skip the 1.8 GB download (it is then only hashed). `EXTERNAL`
+  mode needs a server at `serverUrl`.
 

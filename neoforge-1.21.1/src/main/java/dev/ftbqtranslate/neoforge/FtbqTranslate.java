@@ -10,6 +10,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.config.ModConfigEvent;
+import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
@@ -28,7 +29,7 @@ public final class FtbqTranslate {
         container.registerConfig(ModConfig.Type.CLIENT, TranslateConfig.SPEC);
         container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
 
-        TranslatorService service = TranslatorService.createDefault();
+        TranslatorService service = TranslatorService.createDefault(FMLPaths.GAMEDIR.get());
         QuestTextHook.init(service);
         TranslateController controller = new TranslateController(service);
 
