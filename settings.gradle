@@ -1,0 +1,17 @@
+pluginManagement {
+    repositories {
+        gradlePluginPortal()
+        maven { url = 'https://maven.neoforged.net/releases' }
+    }
+}
+
+rootProject.name = 'ftb-quest-translate'
+
+// core: Minecraft-independent translation engine (shared by every MC version port)
+include 'core'
+
+// bench: Phase 0 measurements against a real llama-server (not shipped)
+include 'bench'
+
+// One module per Minecraft version and loader.
+include 'neoforge-1.21.1'

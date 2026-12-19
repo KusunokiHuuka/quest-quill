@@ -1,0 +1,14 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.ftbqtranslate.neoforge.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BaseScreenAccessor",
+    "TranslationManagerAccessor",
+    "TranslationManagerMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,113 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version "${moddev_version}"
+}
+
+base {
+    archivesName = "ftbqtranslate-neoforge-${minecraft_version}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+repositories {
+    maven {
+        url = 'https://maven.ftb.dev/releases'
+        content { includeGroup 'dev.ftb.mods' }
+    }
+    maven {
+        url = 'https://maven.architectury.dev'
+        content { includeGroup 'dev.architectury' }
+    }
+}
+
+def coreMain = project(':core').sourceSets.main
+
+// Scripted in-game check (gradlew :neoforge-1.21.1:runDevtest). Never part of the release jar.
+sourceSets {
+    devtest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+neoForge {
+    version = project.neoforge_version
+
+    addModdingDependenciesTo sourceSets.devtest
+
+    runs {
+        client {
+            client()
+            gameDirectory = project.file('run/client')
+            systemProperty 'forge.logging.console.level', 'info'
+        }
+        devtest {
+            client()
+            gameDirectory = project.file(findProperty('devtest.dir') ?: 'run/devtest')
+            systemProperty 'forge.logging.console.level', 'info'
+            systemProperty 'ftbqtranslate.devtest', 'true'
+            ['quests', 'count', 'label'].each { k ->
+                if (project.hasProperty("devtest.${k}")) {
+                    systemProperty "ftbqtranslate.devtest.${k}", project.property("devtest.${k}")
+                }
+            }
+            // keep the test's translation cache out of the shared folder
+            environment 'FTBQTRANSLATE_HOME', project.file(findProperty('devtest.home') ?: 'run/devtest-home').absolutePath
+        }
+    }
+
+    mods {
+        ftbqtranslate {
+            sourceSet sourceSets.main
+            // core is shipped inside the mod jar (see jar below), so in dev it belongs to the mod too
+            sourceSet coreMain
+            sourceSet sourceSets.devtest
+        }
+    }
+}
+
+dependencies {
+    compileOnly project(':core')
+    devtestCompileOnly project(':core')
+
+    compileOnly("dev.ftb.mods:ftb-quests-neoforge:${ftbquests_version}") { transitive = false }
+    compileOnly("dev.ftb.mods:ftb-library-neoforge:${ftblibrary_version}") { transitive = false }
+    compileOnly("dev.architectury:architectury-neoforge:${architectury_version}") { transitive = false }
+
+    // Only for `gradlew runClient`.
+    runtimeOnly("dev.ftb.mods:ftb-quests-neoforge:${ftbquests_version}") { transitive = false }
+    runtimeOnly("dev.ftb.mods:ftb-library-neoforge:${ftblibrary_version}") { transitive = false }
+    runtimeOnly("dev.ftb.mods:ftb-teams-neoforge:${ftbteams_version}") { transitive = false }
+    runtimeOnly("dev.architectury:architectury-neoforge:${architectury_version}") { transitive = false }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+    options.compilerArgs += ['-Xlint:all,-serial,-processing,-try,-classfile']
+}
+
+processResources {
+    def props = [
+            mod_version      : project.version,
+            minecraft_version: minecraft_version,
+            neoforge_version : neoforge_version,
+    ]
+    inputs.properties props
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand props
+    }
+}
+
+jar {
+    // Ship core's classes in the mod jar (Gson comes from Minecraft).
+    from(coreMain.output)
+    manifest {
+        attributes(
+                'Implementation-Title': 'FTB Quest Translate',
+                'Implementation-Version': project.version,
+        )
+    }
+}
