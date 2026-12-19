@@ -43,7 +43,7 @@ import java.util.concurrent.TimeUnit;
  * <pre>
  * run --server llama-server.exe --model x.gguf --lang en_us.snbt --out dir --label name
  *     [--syntax ANGLE|SQUARE] [--lines 100] [--all] [--only-json] [--seed 7] [--parallel 2] [--ctx 4096]
- *     [--mods modsDir] [--mc-assets assetsDir --mc-index 17] [--mc-jar client.jar] [--no-glossary]
+ *     [--mods modsDir] [--mc-assets assetsDir --mc-index 17] [--mc-jar client.jar] [--no-glossary] [--keep-names]
  *     [--server-args "--prio -1 ..."]
  * </pre>
  */
@@ -130,6 +130,8 @@ public final class Phase0 {
         int parallel = Integer.parseInt(opt(a, "parallel", "2"));
         int ctx = Integer.parseInt(opt(a, "ctx", "4096"));
         boolean glossaryOn = !a.containsKey("no-glossary");
+        // itemNames=game with the game in English: names map to themselves
+        boolean keepNames = a.containsKey("keep-names");
         Path runDir = out.resolve(label);
         Files.createDirectories(runDir);
 
@@ -144,15 +146,19 @@ public final class Phase0 {
 
         // ---- glossary
         GlossaryIndex glossary = GlossaryIndex.empty();
+        GlossaryIndex nameProbe = GlossaryIndex.empty();
         String glossaryInfo = "off";
-        if (glossaryOn && a.containsKey("mods")) {
+        if (a.containsKey("mods")) {
             Map<String, String> vEn = a.containsKey("mc-jar") ? ModLangGlossary.vanillaFromJar(Path.of(req(a, "mc-jar"))) : Map.of();
             Map<String, String> vJa = a.containsKey("mc-assets")
                     ? ModLangGlossary.vanillaFromAssets(Path.of(req(a, "mc-assets")), opt(a, "mc-index", "17"), "ja_jp") : Map.of();
             ModLangGlossary.Built b = ModLangGlossary.build(Path.of(req(a, "mods")), List.of(), vEn, vJa);
-            glossary = b.index();
-            glossaryInfo = String.format("%d terms from %d jars (en %d keys, ja %d keys) in %d ms",
-                    b.index().size(), b.jars(), b.enKeys(), b.jaKeys(), b.millis());
+            nameProbe = b.identity();
+            if (glossaryOn) {
+                glossary = keepNames ? b.identity() : b.index();
+                glossaryInfo = String.format("%s%d terms from %d jars (en %d keys, ja %d keys) in %d ms",
+                        keepNames ? "keep-names, " : "", glossary.size(), b.jars(), b.enKeys(), b.jaKeys(), b.millis());
+            }
             System.out.println("[glossary] " + glossaryInfo);
         }
 
@@ -171,7 +177,8 @@ public final class Phase0 {
             Files.deleteIfExists(cacheFile);
             TimedLlamaBackend backend = new TimedLlamaBackend(server.baseUri);
             String modelId = model.getFileName().toString().replace(".gguf", "");
-            TranslatorSettings settings = new TranslatorSettings(modelId, "en", "ja", "polite", syntax, glossaryOn ? 16 : 0);
+            TranslatorSettings settings = new TranslatorSettings(modelId, "en", "ja", "polite", syntax, glossaryOn ? 16 : 0,
+                    glossaryOn && keepNames);
             GlossaryIndex g = glossary;
 
             List<JsonObject> records = new ArrayList<>();
@@ -220,12 +227,55 @@ public final class Phase0 {
                 writeResults(runDir, records);
                 JsonObject summary = summarize(label, modelId, syntax, glossaryInfo, records, questMs, wallMs, backend,
                         loadMs, warmMs, vramBase, vramLoaded, peak, parallel, ctx);
+                if (nameProbe.size() > 0) {
+                    summary.add("englishNames", nameRetention(records, nameProbe, syntax, runDir.resolve("names.md")));
+                }
                 Files.writeString(runDir.resolve("summary.json"), new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create().toJson(summary));
                 appendSummaryRow(out.resolve("summary.md"), summary);
                 writeSamples(runDir.resolve("samples.md"), records);
                 System.out.println(GSON.toJson(summary));
             }
         }
+    }
+
+    /**
+     * How many English mod/vanilla names that appear in a source line are still there, verbatim
+     * (case-insensitive), in its output. Lists the dropped ones in {@code names.md}.
+     */
+    private static JsonObject nameRetention(List<JsonObject> records, GlossaryIndex names, TagSyntax syntax, Path report)
+            throws IOException {
+        int lines = 0;
+        int total = 0;
+        int kept = 0;
+        StringBuilder md = new StringBuilder("# English names not kept verbatim\n\n");
+        for (JsonObject r : records) {
+            if (!r.has("output") || !r.has("tagged")) {
+                continue;
+            }
+            String src = Markup.plainTextOf(r.get("source").getAsString(), syntax);
+            String out = r.get("output").getAsString().toLowerCase(java.util.Locale.ROOT);
+            var terms = names.match(src, 16);
+            if (terms.isEmpty()) {
+                continue;
+            }
+            lines++;
+            for (var t : terms) {
+                total++;
+                if (out.contains(t.source().toLowerCase(java.util.Locale.ROOT))) {
+                    kept++;
+                } else {
+                    md.append("- **").append(t.source()).append("** — ").append(src.replace('\n', ' '))
+                            .append("\n  → ").append(r.get("output").getAsString()).append('\n');
+                }
+            }
+        }
+        Files.writeString(report, md.toString());
+        JsonObject o = new JsonObject();
+        o.addProperty("lines", lines);
+        o.addProperty("names", total);
+        o.addProperty("kept", kept);
+        o.addProperty("keptPct", total == 0 ? 0 : Math.round(kept * 1000.0 / total) / 10.0);
+        return o;
     }
 
     private static String plain(String line, TagSyntax s) {

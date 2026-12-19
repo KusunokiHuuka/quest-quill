@@ -4,6 +4,7 @@ import dev.ftbqtranslate.core.LineTranslator.Outcome;
 import dev.ftbqtranslate.core.LineTranslator.Result;
 import dev.ftbqtranslate.core.cache.TranslationCache;
 import dev.ftbqtranslate.core.glossary.GlossaryIndex;
+import dev.ftbqtranslate.core.markup.TagSyntax;
 import dev.ftbqtranslate.core.schedule.TranslationScheduler;
 import dev.ftbqtranslate.core.schedule.TranslationScheduler.Priority;
 import org.junit.jupiter.api.AfterEach;
@@ -33,9 +34,18 @@ class LineTranslatorTest {
     }
 
     private LineTranslator translator(FakeBackend backend, GlossaryIndex glossary) throws Exception {
+        return translator(backend, glossary, TranslatorSettings.defaults("test-model"));
+    }
+
+    private LineTranslator translator(FakeBackend backend, String source, String target) throws Exception {
+        return translator(backend, GlossaryIndex.empty(),
+                new TranslatorSettings("test-model", source, target, null, TagSyntax.ANGLE, 0, false));
+    }
+
+    private LineTranslator translator(FakeBackend backend, GlossaryIndex glossary, TranslatorSettings settings) throws Exception {
         scheduler = new TranslationScheduler(2);
-        cache = TranslationCache.open(dir.resolve("ja.jsonl"));
-        return new LineTranslator(backend, scheduler, cache, () -> glossary, TranslatorSettings.defaults("test-model"));
+        cache = TranslationCache.open(dir.resolve("cache.jsonl"));
+        return new LineTranslator(backend, scheduler, cache, () -> glossary, settings);
     }
 
     @AfterEach
@@ -141,7 +151,7 @@ class LineTranslatorTest {
     @Test
     void glossaryAndContextGoIntoThePrompt() throws Exception {
         GlossaryIndex g = GlossaryIndex.build(Map.of("block.x.reactor", "Fusion Reactor"), Map.of("block.x.reactor", "核融合炉"),
-                GlossaryIndex::isNameKey);
+                GlossaryIndex::isNameKey, "ja");
         FakeBackend b = FakeBackend.identity();
         LineTranslator t = translator(b, g);
         run(t, "Build a Fusion Reactor.");
@@ -160,5 +170,62 @@ class LineTranslatorTest {
         f1.get(5, TimeUnit.SECONDS);
         f2.get(5, TimeUnit.SECONDS);
         assertEquals(1, b.calls());
+    }
+
+    @Test
+    void lineAlreadyInTheTargetScriptIsPassedThroughForEveryTarget() throws Exception {
+        Map<String, String> lines = Map.of(
+                "ko", "이미 한국어로 된 줄",
+                "ru", "Уже по-русски",
+                "th", "ภาษาไทยอยู่แล้ว",
+                "ar", "مكتوب بالعربية",
+                "hi", "पहले से हिंदी में",
+                "zh-hans", "已经是中文了");
+        for (var e : lines.entrySet()) {
+            FakeBackend b = FakeBackend.identity();
+            LineTranslator t = translator(b, "en", e.getKey());
+            assertEquals(Outcome.PASSTHROUGH, run(t, e.getValue()).outcome(), e.getKey());
+            assertEquals(Outcome.TRANSLATED, run(t, "An English line").outcome(), e.getKey());
+            assertEquals(1, b.calls(), e.getKey());
+            tearDown();
+        }
+    }
+
+    @Test
+    void latinTargetsCannotTellAndTranslate() throws Exception {
+        FakeBackend b = new FakeBackend(s -> "Une ligne");
+        LineTranslator t = translator(b, "en", "fr");
+        assertEquals(Outcome.TRANSLATED, run(t, "Une ligne déjà en français").outcome());
+    }
+
+    @Test
+    void lineNotInTheSourceLanguageIsSentWithoutSourceLang() throws Exception {
+        FakeBackend b = new FakeBackend(s -> "translated");
+        LineTranslator t = translator(b, "en", "ja");
+        run(t, "这是中文"); // Chinese in an English quest file, target Japanese: not Japanese, so translated
+        run(t, "Plain English");
+        assertFalse(b.prompts.get(0).contains("input<|plamo:key|>lang"), b.prompts.get(0));
+        assertTrue(b.prompts.get(1).contains("input<|plamo:key|>lang<|plamo:val|>en"), b.prompts.get(1));
+    }
+
+    @Test
+    void tokenBudgetFollowsTheTargetLanguage() throws Exception {
+        String line = "x".repeat(100);
+        FakeBackend ja = new FakeBackend(s -> "訳");
+        run(translator(ja, "en", "ja"), line);
+        tearDown();
+        FakeBackend my = new FakeBackend(s -> "ဘာသာပြန်");
+        run(translator(my, "en", "my"), line);
+        assertEquals(132, ja.options.get(0).maxTokens());
+        assertEquals(882, my.options.get(0).maxTokens());
+    }
+
+    @Test
+    void cutOffOutputIsNeverCached() throws Exception {
+        FakeBackend b = FakeBackend.truncating();
+        LineTranslator t = translator(b);
+        Result r = run(t, "Smelt &airon&r.");
+        assertEquals(Outcome.ORIGINAL, r.outcome());
+        assertTrue(t.cached("Smelt &airon&r.").isEmpty());
     }
 }

@@ -32,7 +32,7 @@ class GlossaryIndexTest {
             "item.mod.copper_ingot", "銅のインゴット",
             "item.minecraft.copper_ingot", "銅インゴット");
 
-    private final GlossaryIndex index = GlossaryIndex.build(EN, JA, GlossaryIndex::isNameKey);
+    private final GlossaryIndex index = GlossaryIndex.build(EN, JA, GlossaryIndex::isNameKey, "ja");
 
     @Test
     void buildsOnlyUsableNameEntries() {
@@ -70,5 +70,31 @@ class GlossaryIndexTest {
     void respectsLimit() {
         assertEquals(1, index.match("A Fusion Reactor and a Fusion Chamber.", 1).size());
         assertFalse(index.match("A Fusion Reactor and a Fusion Chamber.", 2).isEmpty());
+    }
+
+    @Test
+    void identityKeepsNamesIncludingUntranslatedOnes() {
+        GlossaryIndex id = GlossaryIndex.buildIdentity(EN, GlossaryIndex::isNameKey);
+        // fusion reactor, fusion chamber, reactor, light, widget, copper ingot (no tooltip, no gui key)
+        assertEquals(6, id.size());
+        assertEquals(List.of(new GlossaryEntry("Fusion Reactor", "Fusion Reactor"), new GlossaryEntry("Copper Ingot", "Copper Ingot")),
+                id.match("Feed the Fusion Reactor with copper ingots.", 16));
+    }
+
+    @Test
+    void latinTargetsKeepAsciiNamesButNonLatinTargetsDropUntranslatedOnes() {
+        Map<String, String> en = Map.of("block.x.iron_block", "Block of Iron", "item.x.anvil", "Anvil",
+                "item.x.widget", "Widget");
+        Map<String, String> fr = Map.of("block.x.iron_block", "Bloc de fer", "item.x.anvil", "Enclume",
+                "item.x.widget", "Widget");
+        GlossaryIndex french = GlossaryIndex.build(en, fr, GlossaryIndex::isNameKey, "fr");
+        assertEquals(2, french.size()); // the untranslated "Widget" is out
+        Map<String, String> ko = Map.of("block.x.iron_block", "철 블록", "item.x.anvil", "Anvil",
+                "item.x.widget", "위젯");
+        GlossaryIndex korean = GlossaryIndex.build(en, ko, GlossaryIndex::isNameKey, "ko");
+        assertEquals(2, korean.size()); // "Anvil" left in English in the Korean file is out
+        Map<String, String> ja = Map.of("block.x.iron_block", "鉄ブロック", "item.x.anvil", "金床",
+                "item.x.widget", "Widget");
+        assertEquals(2, GlossaryIndex.build(en, ja, GlossaryIndex::isNameKey, "ja").size()); // kanji-only 金床 stays
     }
 }

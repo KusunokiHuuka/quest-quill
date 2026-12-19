@@ -30,6 +30,10 @@ public final class LlamaServerBackend extends HttpJsonBackend {
             if (!json.has("content")) {
                 throw new BackendException(name() + ": response has no content: " + abbreviate(json.toString()));
             }
+            // "limit": n_predict or the slot's context ran out mid-translation
+            if (json.has("stop_type") && "limit".equals(json.get("stop_type").getAsString())) {
+                throw new OutputTruncatedException(name() + ": output cut off at " + options.maxTokens() + " tokens");
+            }
             return json.get("content").getAsString();
         });
     }

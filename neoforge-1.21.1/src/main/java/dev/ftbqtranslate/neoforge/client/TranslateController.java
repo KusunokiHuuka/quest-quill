@@ -8,6 +8,7 @@ import dev.ftb.mods.ftblibrary.ui.TextBox;
 import dev.ftb.mods.ftbquests.client.ClientQuestFile;
 import dev.ftb.mods.ftbquests.client.gui.quests.QuestScreen;
 import dev.ftb.mods.ftbquests.net.RequestTranslationTableMessage;
+import dev.ftb.mods.ftbquests.quest.Chapter;
 import dev.ftb.mods.ftbquests.quest.Quest;
 import dev.ftb.mods.ftbquests.quest.QuestObjectBase;
 import dev.ftb.mods.ftbquests.quest.reward.Reward;
@@ -33,11 +34,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.resources.language.LanguageInfo;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.settings.KeyConflictContext;
+import net.neoforged.neoforge.client.settings.KeyModifier;
 import org.jetbrains.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
@@ -57,23 +61,42 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
 /**
- * Client glue: the translate key in the quest book, the progress overlay, and refreshing the
+ * Client glue: the translate keys in the quest book, the progress overlay, and refreshing the
  * quest book when translations arrive. Everything here runs on the client main thread.
+ *
+ * <ul>
+ *   <li>{@code G}: translate the open quest, or switch it between translated and original.</li>
+ *   <li>{@code Shift+G}: translate the whole selected chapter in the background; again to stop.</li>
+ *   <li>{@code Ctrl+G}: translate the open quest again, replacing its cached translation.</li>
+ * </ul>
  */
 public final class TranslateController {
     private static final Logger LOG = LogUtils.getLogger();
     private static final long NOTICE_MS = 4000;
     private static final long ERROR_MS = 10000;
+    private static final int ANY_MODIFIER = GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SUPER;
 
     public static final KeyMapping TRANSLATE_KEY = new KeyMapping("key.ftbqtranslate.translate",
             KeyConflictContext.GUI, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, "key.categories.ftbqtranslate");
+    public static final KeyMapping CHAPTER_KEY = new KeyMapping("key.ftbqtranslate.translate_chapter",
+            KeyConflictContext.GUI, KeyModifier.SHIFT, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, "key.categories.ftbqtranslate");
+    public static final KeyMapping RETRANSLATE_KEY = new KeyMapping("key.ftbqtranslate.retranslate",
+            KeyConflictContext.GUI, KeyModifier.CONTROL, InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_G, "key.categories.ftbqtranslate");
+
+    /** Queue group of a chapter batch (a quest's own requests use its id, a {@code Long}). */
+    private record ChapterGroup(long chapterId) {
+    }
 
     private final TranslatorService service;
-    private final Set<Long> dirtyQuests = new LinkedHashSet<>();
+    private final Set<Long> dirtyObjects = new LinkedHashSet<>();
     private final Set<String> requestedTables = new HashSet<>();
+    private final Set<Long> runningChapters = new HashSet<>();
     private boolean dirtyAll;
     private boolean tableRequestPending;
+    private boolean overridesChecked;
 
+    /** Submissions waiting for the glossary. */
+    private int preparing;
     private int total;
     private int done;
     private int failed;
@@ -86,23 +109,53 @@ public final class TranslateController {
         this.service = service;
     }
 
-    /** Translations sent and not finished yet. */
+    /** Translations requested and not finished yet. */
     public boolean busy() {
-        return total > done;
+        return preparing > 0 || total > done;
     }
 
     // ---- events ----
 
     public void onKeyPressed(ScreenEvent.KeyPressed.Pre event) {
         QuestScreen qs = questScreen(event.getScreen());
-        if (qs == null || !TRANSLATE_KEY.isActiveAndMatches(InputConstants.getKey(event.getKeyCode(), event.getScanCode()))) {
+        if (qs == null) {
+            return;
+        }
+        int key = event.getKeyCode();
+        int scan = event.getScanCode();
+        int mods = event.getModifiers();
+        Runnable action;
+        if (matches(CHAPTER_KEY, key, scan, mods)) {
+            action = () -> onChapterKey(qs);
+        } else if (matches(RETRANSLATE_KEY, key, scan, mods)) {
+            action = () -> onQuestKey(qs, true);
+        } else if (matches(TRANSLATE_KEY, key, scan, mods)) {
+            action = () -> onQuestKey(qs, false);
+        } else {
             return;
         }
         if (((BaseScreenAccessor) qs).ftbqtranslate$focusedWidget() instanceof TextBox box && box.isFocused()) {
             return;
         }
         event.setCanceled(true);
-        onTranslateKey(qs);
+        action.run();
+    }
+
+    /**
+     * Like {@link KeyMapping#isActiveAndMatches}, but takes the modifiers from the key event
+     * instead of polling the keyboard, so scripted key presses with modifiers work too.
+     */
+    static boolean matches(KeyMapping mapping, int keyCode, int scanCode, int mods) {
+        if (mapping.isUnbound() || !mapping.getKey().equals(InputConstants.getKey(keyCode, scanCode))) {
+            return false;
+        }
+        int ctrl = Minecraft.ON_OSX ? GLFW.GLFW_MOD_SUPER : GLFW.GLFW_MOD_CONTROL;
+        return switch (mapping.getKeyModifier()) {
+            case SHIFT -> (mods & GLFW.GLFW_MOD_SHIFT) != 0 && (mods & ctrl) == 0;
+            case CONTROL -> (mods & ctrl) != 0 && (mods & GLFW.GLFW_MOD_SHIFT) == 0;
+            case ALT -> (mods & GLFW.GLFW_MOD_ALT) != 0;
+            case NONE -> (mods & ANY_MODIFIER) == 0;
+        };
     }
 
     public void onScreenOpening(ScreenEvent.Opening event) {
@@ -110,6 +163,7 @@ public final class TranslateController {
             return;
         }
         requestTargetTable();
+        refreshOverrides();
         if (TranslateConfig.AUTO_SHOW_CACHED.get() && !service.isLoaded()) {
             loadCache(null);
         }
@@ -120,13 +174,19 @@ public final class TranslateController {
             return;
         }
         long now = Util.getMillis();
-        List<Component> lines = new ArrayList<>(3);
+        List<Component> lines = new ArrayList<>(4);
         Component engine = engineStatus();
         if (engine != null) {
             lines.add(engine);
         }
+        if (preparing > 0 && service.glossaryBuilding()) {
+            lines.add(Component.translatable("ftbqtranslate.overlay.glossary"));
+        }
         if (total > done) {
-            lines.add(Component.translatable("ftbqtranslate.overlay.progress", done, total));
+            lines.add(runningChapters.isEmpty()
+                    ? Component.translatable("ftbqtranslate.overlay.progress", done, total)
+                    : Component.translatable("ftbqtranslate.overlay.progress_chapter", done, total,
+                    CHAPTER_KEY.getTranslatedKeyMessage()));
         }
         if (notice != null && now < noticeUntil) {
             lines.add(notice);
@@ -140,15 +200,20 @@ public final class TranslateController {
         GuiGraphics g = event.getGuiGraphics();
         Font font = Minecraft.getInstance().font;
         Screen screen = event.getScreen();
+        // long messages (some languages need more room) wrap instead of running off the screen
+        List<FormattedCharSequence> rows = new ArrayList<>();
+        for (Component line : lines) {
+            rows.addAll(font.split(line, Math.max(100, screen.width - 20)));
+        }
         g.pose().pushPose();
         // above FTB's quest book (max z 2000) and its tooltips (+100)
         g.pose().translate(0, 0, 2500);
-        int y = screen.height - 14 - (lines.size() - 1) * 11;
-        for (Component line : lines) {
-            int w = font.width(line);
+        int y = screen.height - 14 - (rows.size() - 1) * 11;
+        for (FormattedCharSequence row : rows) {
+            int w = font.width(row);
             int x = (screen.width - w) / 2;
             g.fill(x - 3, y - 2, x + w + 3, y + 9, 0xC0000000);
-            g.drawString(font, line, x, y, 0xFFFFFF, false);
+            g.drawString(font, row, x, y, 0xFFFFFF, false);
             y += 11;
         }
         g.pose().popPose();
@@ -169,32 +234,35 @@ public final class TranslateController {
                 requestTargetTable();
             }
         }
-        if (!dirtyAll && dirtyQuests.isEmpty()) {
+        if (!dirtyAll && dirtyObjects.isEmpty()) {
             return;
         }
         QuestTextHook.invalidate();
         if (ClientQuestFile.exists()) {
             ClientQuestFile file = ClientQuestFile.INSTANCE;
+            boolean chapters = dirtyAll;
             if (dirtyAll) {
                 file.clearCachedData();
             } else {
-                for (long id : dirtyQuests) {
+                for (long id : dirtyObjects) {
                     QuestObjectBase o = file.getBase(id);
                     if (o != null) {
                         o.clearCachedData();
+                        chapters |= o instanceof Chapter;
                     }
                 }
             }
+            boolean refreshChapters = chapters;
             file.getQuestScreen().ifPresent(qs -> {
                 qs.refreshViewQuestPanel();
                 qs.refreshQuestPanel();
-                if (dirtyAll) {
+                if (refreshChapters) {
                     qs.refreshChapterPanel();
                 }
             });
         }
         dirtyAll = false;
-        dirtyQuests.clear();
+        dirtyObjects.clear();
         if (total > 0 && total == done) {
             total = 0;
             done = 0;
@@ -206,6 +274,10 @@ public final class TranslateController {
         requestedTables.clear();
         tableRequestPending = false;
         QuestTextHook.resetStates();
+        for (long id : runningChapters) {
+            service.cancel(new ChapterGroup(id));
+        }
+        runningChapters.clear();
         total = 0;
         done = 0;
         failed = 0;
@@ -218,66 +290,166 @@ public final class TranslateController {
         requestedTables.clear();
         if (ClientQuestFile.exists() && questScreen(Minecraft.getInstance().screen) != null) {
             requestTargetTable();
+            refreshOverrides();
         }
     }
 
-    // ---- the translate key ----
+    // ---- G and Ctrl+G: the open quest ----
 
-    private void onTranslateKey(QuestScreen qs) {
+    /** @param force Ctrl+G: translate every machine-translated field again, replacing the cache */
+    private void onQuestKey(QuestScreen qs, boolean force) {
         Quest quest = qs.getViewedQuest();
+        KeyMapping pressed = force ? RETRANSLATE_KEY : TRANSLATE_KEY;
         if (quest == null) {
-            notice(Component.translatable("ftbqtranslate.msg.open_quest", TRANSLATE_KEY.getTranslatedKeyMessage()));
+            notice(Component.translatable("ftbqtranslate.msg.open_quest", pressed.getTranslatedKeyMessage()));
             return;
         }
-        if (!TranslateConfig.ENABLED.get()) {
-            notice(Component.translatable("ftbqtranslate.msg.disabled"));
-            return;
-        }
-        if (quest.getQuestFile().canEdit()) {
-            notice(Component.translatable("ftbqtranslate.msg.edit_mode"));
-            return;
-        }
-        QuestTextHook.Langs langs = QuestTextHook.activeLangs(quest);
+        long questId = quest.id;
+        Runnable retry = () -> {
+            QuestScreen again = questScreen(Minecraft.getInstance().screen);
+            if (again != null && again.getViewedQuest() != null && again.getViewedQuest().id == questId) {
+                onQuestKey(again, force);
+            }
+        };
+        QuestTextHook.Langs langs = checkReady(quest, retry);
         if (langs == null) {
-            notice(Component.translatable("ftbqtranslate.msg.same_language", QuestTextHook.targetLocale()));
             return;
         }
-        if (!service.isLoaded()) {
-            notice(Component.translatable("ftbqtranslate.msg.loading"));
-            loadCache(quest.id);
-            return;
-        }
-        QuestTextTranslator qt = service.translator(langs.sourceLang(), langs.targetLang());
+        QuestTextTranslator qt = service.translator(langs);
         if (qt == null) {
             return;
         }
         List<Field> fields = collect(quest, langs);
-        if (fields.isEmpty()) {
+        if (fields.stream().allMatch(f -> f.official) && (force || fields.isEmpty())) {
             notice(Component.translatable("ftbqtranslate.msg.nothing"));
             return;
         }
-        LineTranslator lines = qt.lineTranslator();
-        boolean missing = fields.stream()
-                .filter(f -> !f.official)
-                .anyMatch(f -> f.lines.stream().anyMatch(l -> lines.cached(l).isEmpty()));
-
-        DisplayState.KeyAction action = QuestTextHook.state(quest.id)
-                .onKey(TranslateConfig.AUTO_SHOW_CACHED.get(), missing);
-        if (action.translateMissing() && !engineReady(qs)) {
+        if (force) {
+            if (!engineReady(retry)) {
+                return;
+            }
+            QuestTextHook.setState(questId, DisplayState.TRANSLATED);
+            dirtyObjects.add(questId);
+            notice(Component.translatable("ftbqtranslate.msg.retranslating"));
+            submit(langs, fields, qt, questId, Priority.INTERACTIVE, true);
             return;
         }
-        QuestTextHook.setState(quest.id, action.next());
-        dirtyQuests.add(quest.id);
-        if (action.translateMissing()) {
-            submit(quest, fields, qt);
+        boolean missing = anyMissing(fields, qt.lineTranslator());
+        DisplayState.KeyAction action = QuestTextHook.state(questId)
+                .onKey(TranslateConfig.AUTO_SHOW_CACHED.get(), missing);
+        if (action.translateMissing() && !engineReady(retry)) {
+            return;
         }
+        QuestTextHook.setState(questId, action.next());
+        dirtyObjects.add(questId);
+        if (action.translateMissing()) {
+            submit(langs, fields, qt, questId, Priority.INTERACTIVE, false);
+        }
+    }
+
+    // ---- Shift+G: the selected chapter ----
+
+    private void onChapterKey(QuestScreen qs) {
+        Chapter chapter = qs.getSelectedChapter().orElse(null);
+        if (chapter == null) {
+            notice(Component.translatable("ftbqtranslate.msg.open_chapter"));
+            return;
+        }
+        long chapterId = chapter.id;
+        if (runningChapters.remove(chapterId)) {
+            service.cancel(new ChapterGroup(chapterId));
+            notice(Component.translatable("ftbqtranslate.msg.chapter_cancelled", chapter.getTitle()));
+            return;
+        }
+        Runnable retry = () -> {
+            QuestScreen again = questScreen(Minecraft.getInstance().screen);
+            if (again != null && again.getSelectedChapter().map(c -> c.id == chapterId).orElse(false)) {
+                onChapterKey(again);
+            }
+        };
+        QuestTextHook.Langs langs = checkReady(chapter, retry);
+        if (langs == null) {
+            return;
+        }
+        QuestTextTranslator qt = service.translator(langs);
+        if (qt == null) {
+            return;
+        }
+        List<Field> fields = collectChapter(chapter, langs);
+        if (fields.isEmpty()) {
+            notice(Component.translatable("ftbqtranslate.msg.nothing_chapter"));
+            return;
+        }
+        boolean missing = anyMissing(fields, qt.lineTranslator());
+        if (missing && !engineReady(retry)) {
+            return;
+        }
+        // the chapter reads translated from now on, also with autoShowCached off
+        QuestTextHook.setState(chapterId, DisplayState.TRANSLATED);
+        for (Quest q : chapter.getQuests()) {
+            QuestTextHook.setState(q.id, DisplayState.TRANSLATED);
+        }
+        dirtyAll = true;
+        if (!missing) {
+            notice(Component.translatable("ftbqtranslate.msg.chapter_done", chapter.getTitle()));
+            return;
+        }
+        runningChapters.add(chapterId);
+        notice(Component.translatable("ftbqtranslate.msg.chapter_started", chapter.getTitle(), chapter.getQuests().size(),
+                CHAPTER_KEY.getTranslatedKeyMessage()));
+        submit(langs, fields, qt, new ChapterGroup(chapterId), Priority.BATCH, false)
+                .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
+                    if (runningChapters.remove(chapterId) && err == null) {
+                        notice(Component.translatable("ftbqtranslate.msg.chapter_finished", chapter.getTitle()));
+                    }
+                }));
+    }
+
+    // ---- shared ----
+
+    /**
+     * The languages to translate {@code object} with, or null (with a message) when the mod
+     * should not translate now. While the cache loads, runs {@code retry} once it is loaded.
+     */
+    @Nullable
+    private QuestTextHook.Langs checkReady(QuestObjectBase object, Runnable retry) {
+        if (!TranslateConfig.ENABLED.get()) {
+            notice(Component.translatable("ftbqtranslate.msg.disabled"));
+            return null;
+        }
+        if (object.getQuestFile().canEdit()) {
+            notice(Component.translatable("ftbqtranslate.msg.edit_mode"));
+            return null;
+        }
+        QuestTextHook.Langs langs = QuestTextHook.activeLangs(object);
+        if (langs == null) {
+            String unsupported = QuestTextHook.unsupportedLocale(object.getQuestFile());
+            if (unsupported != null) {
+                error(Component.translatable("ftbqtranslate.error.unsupported_language", languageName(unsupported)));
+            } else {
+                notice(Component.translatable("ftbqtranslate.msg.same_language", languageName(QuestTextHook.targetLocale())));
+            }
+            return null;
+        }
+        if (!service.isLoaded()) {
+            notice(Component.translatable("ftbqtranslate.msg.loading"));
+            loadCache(retry);
+            return null;
+        }
+        return langs;
+    }
+
+    private static boolean anyMissing(List<Field> fields, LineTranslator lines) {
+        return fields.stream()
+                .filter(f -> !f.official)
+                .anyMatch(f -> f.lines.stream().anyMatch(l -> lines.cached(l).isEmpty()));
     }
 
     /**
      * MANAGED mode: the engine can run here, and the player agreed to any download it needs. When
-     * a download is needed and not agreed yet, asks, and presses the key again after "agree".
+     * a download is needed and not agreed yet, asks, and runs {@code retry} after "agree".
      */
-    private boolean engineReady(QuestScreen qs) {
+    private boolean engineReady(Runnable retry) {
         ManagedServerBackend managed = service.managed();
         if (managed == null) {
             return true;
@@ -300,16 +472,13 @@ public final class TranslateController {
                 error(Component.translatable("ftbqtranslate.error.failed", rootMessage(e)));
                 return;
             }
-            QuestScreen again = questScreen(mc.screen);
-            if (again != null) {
-                onTranslateKey(again);
-            }
+            retry.run();
         }));
         return false;
     }
 
-    /** Re-runs the key once the cache is loaded, if the same quest is still open. */
-    private void loadCache(@Nullable Long questId) {
+    /** Loads the cache off-thread; then refreshes the book and runs {@code retry}, if given. */
+    private void loadCache(@Nullable Runnable retry) {
         service.load().whenComplete((cache, err) -> Minecraft.getInstance().execute(() -> {
             if (err != null) {
                 LOG.error("Could not load the translation cache", err);
@@ -317,18 +486,15 @@ public final class TranslateController {
                 return;
             }
             dirtyAll = true;
-            if (questId != null) {
-                QuestScreen qs = questScreen(Minecraft.getInstance().screen);
-                if (qs != null && qs.getViewedQuest() != null && qs.getViewedQuest().id == questId) {
-                    onTranslateKey(qs);
-                }
+            if (retry != null) {
+                retry.run();
             }
         }));
     }
 
-    /** One translatable field of the open quest. */
-    private record Field(QuestObjectBase object, TranslationKey key, List<String> lines, boolean list,
-                         boolean official, @Nullable String context) {
+    /** One translatable field. {@code official}: a human translation exists, never machine translated. */
+    private record Field(QuestObjectBase object, List<String> lines, boolean list, boolean official,
+                         @Nullable String context) {
     }
 
     private static List<Field> collect(Quest quest, QuestTextHook.Langs langs) {
@@ -340,11 +506,7 @@ public final class TranslateController {
         List<Field> out = new ArrayList<>();
         addString(out, tables, langs, quest, TranslationKey.TITLE, chapterTitle);
         addString(out, tables, langs, quest, TranslationKey.QUEST_SUBTITLE, questTitle);
-        String descKey = QuestTextHook.key(quest, TranslationKey.QUEST_DESC);
-        QuestTextHook.sourceList(tables, langs, descKey)
-                .filter(l -> l.stream().anyMatch(s -> !s.isBlank()))
-                .ifPresent(l -> out.add(new Field(quest, TranslationKey.QUEST_DESC, l, true,
-                        QuestTextHook.hasOfficial(tables, langs, descKey), questTitle)));
+        addList(out, tables, langs, quest, TranslationKey.QUEST_DESC, questTitle);
         for (Task task : quest.getTasks()) {
             addString(out, tables, langs, task, TranslationKey.TITLE, questTitle);
         }
@@ -354,13 +516,35 @@ public final class TranslateController {
         return out;
     }
 
+    /** The chapter's title and subtitle, then every quest in it. */
+    private static List<Field> collectChapter(Chapter chapter, QuestTextHook.Langs langs) {
+        Map<String, TranslationTable> tables = QuestTextHook.tables(chapter.getQuestFile().getTranslationManager());
+        String chapterTitle = plain(QuestTextHook.sourceString(tables, langs,
+                QuestTextHook.key(chapter, TranslationKey.TITLE)).orElse(""));
+        List<Field> out = new ArrayList<>();
+        addString(out, tables, langs, chapter, TranslationKey.TITLE, null);
+        addList(out, tables, langs, chapter, TranslationKey.CHAPTER_SUBTITLE, chapterTitle);
+        for (Quest q : chapter.getQuests()) {
+            out.addAll(collect(q, langs));
+        }
+        return out;
+    }
+
     private static void addString(List<Field> out, Map<String, TranslationTable> tables, QuestTextHook.Langs langs,
                                   QuestObjectBase object, TranslationKey key, @Nullable String context) {
         String k = QuestTextHook.key(object, key);
         Optional<String> src = QuestTextHook.sourceString(tables, langs, k);
         if (src.isPresent() && !src.get().isBlank()) {
-            out.add(new Field(object, key, List.of(src.get()), false, QuestTextHook.hasOfficial(tables, langs, k), context));
+            out.add(new Field(object, List.of(src.get()), false, QuestTextHook.hasOfficial(tables, langs, k), context));
         }
+    }
+
+    private static void addList(List<Field> out, Map<String, TranslationTable> tables, QuestTextHook.Langs langs,
+                                QuestObjectBase object, TranslationKey key, @Nullable String context) {
+        String k = QuestTextHook.key(object, key);
+        QuestTextHook.sourceList(tables, langs, k)
+                .filter(l -> l.stream().anyMatch(s -> !s.isBlank()))
+                .ifPresent(l -> out.add(new Field(object, l, true, QuestTextHook.hasOfficial(tables, langs, k), context)));
     }
 
     @Nullable
@@ -372,35 +556,66 @@ public final class TranslateController {
         return p.isEmpty() ? null : p;
     }
 
-    private void submit(Quest quest, List<Field> fields, QuestTextTranslator qt) {
-        long group = quest.id;
-        List<CompletableFuture<LineTranslator.Result>> futures = new ArrayList<>();
+    /**
+     * Builds the name glossary if needed (the glossary is not in the cache key, so nothing may be
+     * translated before it is ready), then sends every machine-translated line. The returned future
+     * completes, on any thread, when all lines are done, failed or cancelled.
+     */
+    private CompletableFuture<Void> submit(QuestTextHook.Langs langs, List<Field> fields, QuestTextTranslator qt,
+                                           Object group, Priority priority, boolean force) {
+        CompletableFuture<Void> all = new CompletableFuture<>();
+        preparing++;
+        service.prepareGlossary(langs).whenComplete((g, gErr) -> Minecraft.getInstance().execute(() -> {
+            preparing--;
+            if (gErr != null) {
+                LOG.warn("Translating without the name glossary", gErr);
+            }
+            if (group instanceof ChapterGroup cg && !runningChapters.contains(cg.chapterId())) {
+                all.complete(null); // cancelled while the glossary was being built
+                return;
+            }
+            List<CompletableFuture<?>> pending = send(fields, qt, group, priority, force);
+            CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new)).whenComplete((v, err) -> {
+                if (err != null) {
+                    all.completeExceptionally(err);
+                } else {
+                    all.complete(null);
+                }
+            });
+        }));
+        return all;
+    }
+
+    private List<CompletableFuture<?>> send(List<Field> fields, QuestTextTranslator qt, Object group, Priority priority,
+                                            boolean force) {
+        List<CompletableFuture<?>> pending = new ArrayList<>();
         for (Field f : fields) {
             if (f.official) {
                 continue;
             }
-            if (f.list) {
-                futures.addAll(qt.submitLines(f.lines, f.context, Priority.INTERACTIVE, group, false));
-            } else {
-                futures.add(qt.lineTranslator().translate(f.lines.get(0), f.context, Priority.INTERACTIVE, group, false));
-            }
-        }
-        for (CompletableFuture<LineTranslator.Result> fut : futures) {
-            if (fut.isDone()) {
-                continue;
-            }
-            total++;
-            fut.whenComplete((r, err) -> Minecraft.getInstance().execute(() -> {
-                done++;
-                dirtyQuests.add(quest.id);
-                if (err != null) {
-                    onFailure(group, err);
+            List<CompletableFuture<LineTranslator.Result>> futures = f.list
+                    ? qt.submitLines(f.lines, f.context, priority, group, force)
+                    : List.of(qt.lineTranslator().translate(f.lines.get(0), f.context, priority, group, force));
+            long owner = QuestTextHook.owner(f.object);
+            for (CompletableFuture<LineTranslator.Result> fut : futures) {
+                if (fut.isDone()) {
+                    continue;
                 }
-            }));
+                total++;
+                pending.add(fut);
+                fut.whenComplete((r, err) -> Minecraft.getInstance().execute(() -> {
+                    done++;
+                    dirtyObjects.add(owner);
+                    if (err != null) {
+                        onFailure(group, err);
+                    }
+                }));
+            }
         }
+        return pending;
     }
 
-    private void onFailure(long group, Throwable err) {
+    private void onFailure(Object group, Throwable err) {
         Throwable e = unwrap(err);
         if (e instanceof CancellationException) {
             return;
@@ -439,6 +654,34 @@ public final class TranslateController {
         };
     }
 
+    // ---- overrides ----
+
+    /** Re-reads the player's override file if it changed since the book was last opened. */
+    private void refreshOverrides() {
+        Overrides overrides = service.overrides();
+        String locale = QuestTextHook.targetLocale();
+        Overrides.Change change = overrides.refresh(locale);
+        boolean first = !overridesChecked;
+        overridesChecked = true;
+        String fileName = overrides.file(locale).getFileName().toString();
+        switch (change) {
+            case UNCHANGED -> {
+                return;
+            }
+            case LOADED -> {
+                if (!first) {
+                    notice(Component.translatable("ftbqtranslate.msg.overrides_loaded", overrides.size(), fileName));
+                }
+            }
+            case FAILED -> error(Component.translatable("ftbqtranslate.error.overrides", fileName, overrides.lastError()));
+            case REMOVED -> {
+                // nothing to say: the file is gone
+            }
+        }
+        dirtyAll = true;
+        QuestTextHook.invalidate();
+    }
+
     // ---- target-language table ----
 
     /**
@@ -464,6 +707,12 @@ public final class TranslateController {
     }
 
     // ---- helpers ----
+
+    /** "日本語 (日本)" for {@code ja_jp}, as the language screen shows it; the code if unknown. */
+    private static Component languageName(String locale) {
+        LanguageInfo info = Minecraft.getInstance().getLanguageManager().getLanguage(locale);
+        return info != null ? info.toComponent() : Component.literal(locale);
+    }
 
     @Nullable
     private static QuestScreen questScreen(@Nullable Screen screen) {

@@ -28,7 +28,8 @@ import java.util.zip.ZipFile;
 final class ModLangGlossary {
     private static final Pattern LANG = Pattern.compile("assets/[^/]+/lang/(en_us|ja_jp)\\.json");
 
-    record Built(GlossaryIndex index, int jars, int enKeys, int jaKeys, long millis) {
+    /** {@code identity}: every English name mapped to itself, used to measure name retention. */
+    record Built(GlossaryIndex index, GlossaryIndex identity, int jars, int enKeys, int jaKeys, long millis) {
     }
 
     static Built build(Path modsDir, List<Path> extraJars, Map<String, String> vanillaEn, Map<String, String> vanillaJa)
@@ -62,8 +63,9 @@ final class ModLangGlossary {
                 // not a readable jar
             }
         }
-        GlossaryIndex index = GlossaryIndex.build(en, ja, GlossaryIndex::isNameKey);
-        return new Built(index, jars, en.size(), ja.size(), (System.nanoTime() - t0) / 1_000_000);
+        GlossaryIndex index = GlossaryIndex.build(en, ja, GlossaryIndex::isNameKey, "ja");
+        GlossaryIndex identity = GlossaryIndex.buildIdentity(en, GlossaryIndex::isNameKey);
+        return new Built(index, identity, jars, en.size(), ja.size(), (System.nanoTime() - t0) / 1_000_000);
     }
 
     static void readInto(Reader r, Map<String, String> target) {

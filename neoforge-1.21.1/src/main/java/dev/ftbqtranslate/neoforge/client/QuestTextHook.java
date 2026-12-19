@@ -12,6 +12,7 @@ import dev.ftbqtranslate.core.LineTranslator;
 import dev.ftbqtranslate.core.QuestTextTranslator;
 import dev.ftbqtranslate.core.display.DisplayState;
 import dev.ftbqtranslate.core.prompt.LanguageCodes;
+import dev.ftbqtranslate.core.prompt.Languages;
 import dev.ftbqtranslate.neoforge.TranslateConfig;
 import dev.ftbqtranslate.neoforge.mixin.TranslationManagerAccessor;
 import net.minecraft.client.Minecraft;
@@ -31,8 +32,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>Per field (title, subtitle, description, ...):
  * <ol>
- *   <li>The pack's own text in the target language wins. It is shown even when the game runs in
- *       another language ({@code targetLanguage}).</li>
+ *   <li>The player's own translation ({@link Overrides}) wins, then the pack's own text in the
+ *       target language. Both are shown even when the game runs in another language
+ *       ({@code targetLanguage}).</li>
  *   <li>Otherwise the cached PLaMo translation of the source text (the quest file's fallback
  *       locale, normally {@code en_us}), line by line; lines not cached yet stay original.</li>
  *   <li>A quest switched to {@link DisplayState#ORIGINAL} shows the source text, also where the
@@ -76,16 +78,20 @@ public final class QuestTextHook {
         DisplayState state = state(object);
         boolean auto = TranslateConfig.AUTO_SHOW_CACHED.get();
 
-        TranslationTable official = tables.get(langs.targetLocale());
-        if (official != null && official.contains(k)) {
+        if (hasOfficial(tables, langs, k)) {
             if (state == DisplayState.ORIGINAL) {
                 Optional<String> src = sourceString(tables, langs, k);
                 return src.isPresent() ? src : null;
             }
-            if (state.showsTranslation(auto) && !langs.targetLocale().equals(locale)) {
-                return official.getStringTranslation(k);
+            if (!state.showsTranslation(auto)) {
+                return null;
             }
-            return null;
+            Overrides o = overrides();
+            if (o != null && o.contains(langs.targetLocale(), k)) {
+                return o.string(langs.targetLocale(), k);
+            }
+            // the pack's table: FTB shows it by itself when the game runs in the target language
+            return langs.targetLocale().equals(locale) ? null : tables.get(langs.targetLocale()).getStringTranslation(k);
         }
         if (!state.showsTranslation(auto)) {
             return null;
@@ -109,16 +115,19 @@ public final class QuestTextHook {
         DisplayState state = state(object);
         boolean auto = TranslateConfig.AUTO_SHOW_CACHED.get();
 
-        TranslationTable official = tables.get(langs.targetLocale());
-        if (official != null && official.contains(k)) {
+        if (hasOfficial(tables, langs, k)) {
             if (state == DisplayState.ORIGINAL) {
                 Optional<List<String>> src = sourceList(tables, langs, k);
                 return src.isPresent() ? src : null;
             }
-            if (state.showsTranslation(auto) && !langs.targetLocale().equals(locale)) {
-                return official.getStringListTranslation(k);
+            if (!state.showsTranslation(auto)) {
+                return null;
             }
-            return null;
+            Overrides o = overrides();
+            if (o != null && o.contains(langs.targetLocale(), k)) {
+                return o.list(langs.targetLocale(), k);
+            }
+            return langs.targetLocale().equals(locale) ? null : tables.get(langs.targetLocale()).getStringListTranslation(k);
         }
         if (!state.showsTranslation(auto)) {
             return null;
@@ -148,14 +157,31 @@ public final class QuestTextHook {
         return langs(file);
     }
 
-    /** Languages for a quest file, or null when source and target are the same language. */
+    /**
+     * Languages for a quest file, or null when source and target are the same language or one of
+     * them is not a language PLaMo 3 Translate supports ({@link #unsupportedLocale}).
+     */
     @Nullable
     public static Langs langs(BaseQuestFile file) {
         String target = targetLocale();
         String source = file.getFallbackLocale();
         String tl = LanguageCodes.fromMinecraft(target);
         String sl = LanguageCodes.fromMinecraft(source);
-        return tl.equals(sl) ? null : new Langs(source, target, sl, tl);
+        if (tl.equals(sl) || !Languages.isSupported(tl) || !Languages.isSupported(sl)) {
+            return null;
+        }
+        return new Langs(source, target, sl, tl);
+    }
+
+    /** The target or quest-text locale when the model cannot translate it, else null. */
+    @Nullable
+    public static String unsupportedLocale(BaseQuestFile file) {
+        String target = targetLocale();
+        if (!Languages.isSupported(LanguageCodes.fromMinecraft(target))) {
+            return target;
+        }
+        String source = file.getFallbackLocale();
+        return Languages.isSupported(LanguageCodes.fromMinecraft(source)) ? null : source;
     }
 
     public static String targetLocale() {
@@ -182,10 +208,23 @@ public final class QuestTextHook {
         return t == null ? Optional.empty() : t.getStringListTranslation(key);
     }
 
-    /** True when the pack has its own text for this field in the target language. */
+    /**
+     * True when the field has a human translation in the target language: the player's override
+     * or the pack's own text. Those are shown as they are and never machine translated.
+     */
     public static boolean hasOfficial(Map<String, TranslationTable> tables, Langs langs, String key) {
+        Overrides o = overrides();
+        if (o != null && o.contains(langs.targetLocale(), key)) {
+            return true;
+        }
         TranslationTable t = tables.get(langs.targetLocale());
         return t != null && t.contains(key);
+    }
+
+    @Nullable
+    private static Overrides overrides() {
+        TranslatorService s = service;
+        return s == null ? null : s.overrides();
     }
 
     /** Tasks and rewards follow their quest; everything else has its own state. */
@@ -244,7 +283,7 @@ public final class QuestTextHook {
 
     private static Object resolve(Object source, Langs langs) {
         TranslatorService s = service;
-        QuestTextTranslator qt = s == null ? null : s.translator(langs.sourceLang(), langs.targetLang());
+        QuestTextTranslator qt = s == null ? null : s.translator(langs);
         if (qt == null) {
             return NONE;
         }

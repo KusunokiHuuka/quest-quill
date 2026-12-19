@@ -11,6 +11,8 @@ import dev.ftbqtranslate.core.engine.OpenAiChatBackend;
 import dev.ftbqtranslate.core.engine.TranslationBackend;
 import dev.ftbqtranslate.core.glossary.GlossaryIndex;
 import dev.ftbqtranslate.core.markup.TagSyntax;
+import dev.ftbqtranslate.core.prompt.LanguageCodes;
+import dev.ftbqtranslate.core.prompt.Languages;
 import dev.ftbqtranslate.core.runtime.Artifact;
 import dev.ftbqtranslate.core.runtime.Consent;
 import dev.ftbqtranslate.core.runtime.Downloader;
@@ -23,6 +25,7 @@ import dev.ftbqtranslate.core.runtime.RuntimeInstaller;
 import dev.ftbqtranslate.core.runtime.ServerRegistry;
 import dev.ftbqtranslate.core.schedule.TranslationScheduler;
 import dev.ftbqtranslate.neoforge.TranslateConfig;
+import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -37,13 +40,17 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 /**
- * Owns the translation cache, the backend and the {@link QuestTextTranslator}.
+ * Owns the translation cache, the name glossary, the overrides, the backend and the
+ * {@link QuestTextTranslator}.
  *
- * <p>Nothing is loaded until it is needed: the cache file is read off-thread on first use, and
- * the backend is only contacted when a translation is requested.
+ * <p>Nothing is loaded until it is needed: the cache file is read off-thread on first use, the
+ * glossary is built off-thread before the first translation, and the backend is only contacted
+ * when a translation is requested.
  */
 public final class TranslatorService {
     private static final Logger LOG = LogUtils.getLogger();
+    /** Glossary terms per line; Phase 0 saw at most a handful in real quest text. */
+    private static final int GLOSSARY_LIMIT = 16;
 
     private final Path home;
     private final Path cacheFile;
@@ -55,27 +62,36 @@ public final class TranslatorService {
         return t;
     });
 
+    private final GlossaryLoader glossaries = new GlossaryLoader(io);
+    private final Overrides overrides;
     private CompletableFuture<TranslationCache> loading;
     private volatile TranslationCache cache;
     private volatile Built built;
 
     /** One backend + scheduler, and the translator for one set of {@link TranslatorSettings}. */
     private record Built(String backendKey, TranslationScheduler scheduler, TranslationBackend backend,
-                         TranslatorSettings settings, QuestTextTranslator quests) {
+                         TranslatorSettings settings, GlossaryLoader.Spec glossary, QuestTextTranslator quests) {
     }
 
     /**
      * @param home      shared folder (cache, runtime, models)
      * @param serverLog llama-server output; per game instance, since several may run a server
+     * @param overrides the player's own translations (per game instance)
      */
-    public TranslatorService(Path home, Path serverLog) {
+    public TranslatorService(Path home, Path serverLog, Path overrides) {
         this.home = home;
         this.cacheFile = SharedPaths.cacheFile(home);
         this.serverLog = serverLog;
+        this.overrides = new Overrides(overrides);
     }
 
     public static TranslatorService createDefault(Path gameDir) {
-        return new TranslatorService(SharedPaths.home(), gameDir.resolve("logs").resolve("ftbqtranslate-llama-server.log"));
+        return new TranslatorService(SharedPaths.home(), gameDir.resolve("logs").resolve("ftbqtranslate-llama-server.log"),
+                gameDir.resolve("config").resolve("ftbqtranslate").resolve("overrides"));
+    }
+
+    public Overrides overrides() {
+        return overrides;
     }
 
     /** The shared folder (cache, runtime, models). */
@@ -118,21 +134,23 @@ public final class TranslatorService {
      * not loaded. Cheap when nothing changed.
      */
     @Nullable
-    public QuestTextTranslator translator(String sourceLang, String targetLang) {
+    public QuestTextTranslator translator(QuestTextHook.Langs langs) {
         TranslationCache c = cache;
         if (c == null) {
             return null;
         }
-        TranslatorSettings settings = new TranslatorSettings(TranslateConfig.modelId(), sourceLang, targetLang,
-                TranslateConfig.FORM.get().name().toLowerCase(Locale.ROOT), TagSyntax.ANGLE, 0);
-        String backendKey = backendKey();
+        boolean keepNames = keepNames(langs);
+        TranslatorSettings settings = new TranslatorSettings(TranslateConfig.modelId(), langs.sourceLang(), langs.targetLang(),
+                TranslateConfig.FORM.get().name().toLowerCase(Locale.ROOT), TagSyntax.ANGLE, GLOSSARY_LIMIT, keepNames);
+        GlossaryLoader.Spec spec = glossarySpec(langs, keepNames);
+        String backendKey = backendKey(langs.targetLang());
         Built b = built;
-        if (b != null && b.settings.equals(settings) && b.backendKey.equals(backendKey)) {
+        if (b != null && b.settings.equals(settings) && b.glossary.equals(spec) && b.backendKey.equals(backendKey)) {
             return b.quests;
         }
         synchronized (this) {
             b = built;
-            if (b != null && b.settings.equals(settings) && b.backendKey.equals(backendKey)) {
+            if (b != null && b.settings.equals(settings) && b.glossary.equals(spec) && b.backendKey.equals(backendKey)) {
                 return b.quests;
             }
             TranslationScheduler scheduler;
@@ -148,41 +166,74 @@ public final class TranslatorService {
                     io.execute(() -> closeBackend(old));
                 }
                 scheduler = new TranslationScheduler(TranslateConfig.MAX_CONCURRENT.get());
-                backend = createBackend();
+                backend = createBackend(langs.targetLang());
             }
-            LineTranslator lines = new LineTranslator(backend, scheduler, c, GlossaryIndex::empty, settings);
-            Built nb = new Built(backendKey, scheduler, backend, settings, new QuestTextTranslator(lines));
+            LineTranslator lines = new LineTranslator(backend, scheduler, c, () -> glossaries.current(spec), settings);
+            Built nb = new Built(backendKey, scheduler, backend, settings, spec, new QuestTextTranslator(lines));
             built = nb;
             return nb.quests;
         }
     }
 
-    private static String backendKey() {
+    /**
+     * Builds the name glossary for these languages if needed. Translations should wait for it:
+     * the glossary is not part of the cache key, so a line translated without it stays that way.
+     */
+    public CompletableFuture<GlossaryIndex> prepareGlossary(QuestTextHook.Langs langs) {
+        return glossaries.prepare(glossarySpec(langs, keepNames(langs)));
+    }
+
+    public boolean glossaryBuilding() {
+        return glossaries.building();
+    }
+
+    /** Resource packs or the game language changed: names may have changed. */
+    public void onResourcesReloaded() {
+        glossaries.invalidate();
+    }
+
+    /**
+     * {@code itemNames = GAME} with the game in the quest's own language (English, usually) and a
+     * different target: names stay as the game shows them.
+     */
+    static boolean keepNames(QuestTextHook.Langs langs) {
+        return TranslateConfig.ITEM_NAMES.get() == TranslateConfig.ItemNames.GAME
+                && LanguageCodes.fromMinecraft(Minecraft.getInstance().options.languageCode).equals(langs.sourceLang());
+    }
+
+    private static GlossaryLoader.Spec glossarySpec(QuestTextHook.Langs langs, boolean keepNames) {
+        return keepNames ? GlossaryLoader.Spec.identity(langs.sourceLocale())
+                : new GlossaryLoader.Spec(langs.sourceLocale(), langs.targetLocale(), false);
+    }
+
+    /** Changes when the backend has to be recreated (for the managed server: restarted). */
+    private static String backendKey(String targetLang) {
         if (TranslateConfig.MODE.get() == TranslateConfig.Mode.MANAGED) {
             return "managed|" + TranslateConfig.MODEL.get() + "|" + TranslateConfig.ACCELERATOR.get() + "|"
                     + TranslateConfig.GPU_LAYERS.get() + "|" + TranslateConfig.IDLE_MINUTES.get() + "|"
-                    + TranslateConfig.MAX_CONCURRENT.get();
+                    + TranslateConfig.MAX_CONCURRENT.get() + "|" + Languages.contextPerSlot(targetLang);
         }
         return TranslateConfig.SERVER_API.get() + "|" + TranslateConfig.SERVER_URL.get().strip() + "|"
                 + TranslateConfig.SERVER_MODEL.get().strip() + "|" + TranslateConfig.MAX_CONCURRENT.get();
     }
 
-    private TranslationBackend createBackend() {
+    private TranslationBackend createBackend(String targetLang) {
         if (TranslateConfig.MODE.get() == TranslateConfig.Mode.MANAGED) {
-            return createManaged();
+            return createManaged(targetLang);
         }
         return createExternal();
     }
 
-    private ManagedServerBackend createManaged() {
+    private ManagedServerBackend createManaged(String targetLang) {
         Platform platform = Platform.current();
         String size = TranslateConfig.MODEL.get();
         Artifact model = ModelCatalog.find(size).orElseThrow();
         RuntimeCatalog.RuntimeSpec runtime = RuntimeCatalog.find(platform, TranslateConfig.ACCELERATOR.get()).orElse(null);
         int parallel = TranslateConfig.MAX_CONCURRENT.get();
         ManagedServerBackend.Config config = new ManagedServerBackend.Config(runtime, model,
-                // 1024 tokens per slot: the largest request in a whole modpack was well under that
-                new LlamaServerProcess.Options(1024 * parallel, parallel, TranslateConfig.GPU_LAYERS.get(), true),
+                // per slot: the largest prompt in a whole modpack plus a long line's output in this language
+                new LlamaServerProcess.Options(Languages.contextPerSlot(targetLang) * parallel, parallel,
+                        TranslateConfig.GPU_LAYERS.get(), true),
                 Duration.ofMinutes(TranslateConfig.IDLE_MINUTES.get()), Duration.ofMinutes(3));
         RuntimeInstaller installer = new RuntimeInstaller(home, platform,
                 new Downloader(Downloader.defaultClient(), Duration.ofSeconds(60)));

@@ -4,6 +4,7 @@ import dev.ftbqtranslate.neoforge.client.QuestTextHook;
 import dev.ftbqtranslate.neoforge.client.TranslateController;
 import dev.ftbqtranslate.neoforge.client.TranslatorService;
 import net.minecraft.client.Minecraft;
+import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
@@ -13,6 +14,7 @@ import net.neoforged.fml.event.config.ModConfigEvent;
 import net.neoforged.fml.loading.FMLPaths;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
+import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
@@ -33,7 +35,14 @@ public final class FtbqTranslate {
         QuestTextHook.init(service);
         TranslateController controller = new TranslateController(service);
 
-        modBus.addListener(RegisterKeyMappingsEvent.class, e -> e.register(TranslateController.TRANSLATE_KEY));
+        modBus.addListener(RegisterKeyMappingsEvent.class, e -> {
+            e.register(TranslateController.TRANSLATE_KEY);
+            e.register(TranslateController.CHAPTER_KEY);
+            e.register(TranslateController.RETRANSLATE_KEY);
+        });
+        // resource packs or the game language changed: the name glossary is built again on next use
+        modBus.addListener(RegisterClientReloadListenersEvent.class, e -> e.registerReloadListener(
+                (ResourceManagerReloadListener) rm -> service.onResourcesReloaded()));
         modBus.addListener(ModConfigEvent.Reloading.class, e -> {
             if (e.getConfig().getSpec() == TranslateConfig.SPEC) {
                 Minecraft.getInstance().execute(controller::onConfigChanged);

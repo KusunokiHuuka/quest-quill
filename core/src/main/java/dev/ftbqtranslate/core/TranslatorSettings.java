@@ -14,9 +14,11 @@ import java.util.Objects;
  * @param form          {@code polite}, {@code plain} or null (only used for {@code ja})
  * @param tagSyntax     how styled runs are marked for the model
  * @param glossaryLimit maximum glossary terms per line (0 disables the glossary)
+ * @param keepNames     the glossary maps names to themselves (names stay in the source language,
+ *                      as the game shows them); changes the output, so it is in the fingerprint
  */
 public record TranslatorSettings(String modelId, String sourceLang, String targetLang, String form,
-                                 TagSyntax tagSyntax, int glossaryLimit) {
+                                 TagSyntax tagSyntax, int glossaryLimit, boolean keepNames) {
 
     /** Bump when prompt construction or markup handling changes the output. */
     public static final int PROMPT_VERSION = 1;
@@ -31,11 +33,15 @@ public record TranslatorSettings(String modelId, String sourceLang, String targe
     }
 
     public static TranslatorSettings defaults(String modelId) {
-        return new TranslatorSettings(modelId, "en", "ja", "polite", TagSyntax.ANGLE, 16);
+        return new TranslatorSettings(modelId, "en", "ja", "polite", TagSyntax.ANGLE, 16, false);
     }
 
-    /** The glossary is not part of it: its terms only steer word choice. */
+    /**
+     * The glossary contents are not part of it: their terms only steer word choice. Keeping names
+     * in the source language is ({@code |keepNames}, appended only then so other keys stay valid).
+     */
     public String fingerprint() {
-        return "v" + PROMPT_VERSION + "|" + modelId + "|" + sourceLang + ">" + targetLang + "|" + form + "|" + tagSyntax;
+        return "v" + PROMPT_VERSION + "|" + modelId + "|" + sourceLang + ">" + targetLang + "|" + form + "|" + tagSyntax
+                + (keepNames ? "|keepNames" : "");
     }
 }

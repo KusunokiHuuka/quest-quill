@@ -27,6 +27,13 @@ public final class TranslateConfig {
         PLAIN
     }
 
+    public enum ItemNames {
+        /** As the game shows them: English names stay English while the game runs in English. */
+        GAME,
+        /** In the translation language, from the mods' own language files. */
+        TRANSLATED
+    }
+
     private static final List<String> MODEL_SIZES = ModelCatalog.SIZES;
 
     public static final ModConfigSpec SPEC;
@@ -35,6 +42,7 @@ public final class TranslateConfig {
     public static final ModConfigSpec.ConfigValue<String> TARGET_LANGUAGE;
     public static final ModConfigSpec.BooleanValue AUTO_SHOW_CACHED;
     public static final ModConfigSpec.EnumValue<Form> FORM;
+    public static final ModConfigSpec.EnumValue<ItemNames> ITEM_NAMES;
     public static final ModConfigSpec.EnumValue<Mode> MODE;
     public static final ModConfigSpec.ConfigValue<String> MODEL;
     public static final ModConfigSpec.EnumValue<Accelerator> ACCELERATOR;
@@ -54,8 +62,11 @@ public final class TranslateConfig {
                 .define("enabled", true);
         TARGET_LANGUAGE = b.comment(
                         "Language to translate quests into.",
-                        "\"auto\" = the game language. Or a Minecraft locale such as \"ja_jp\":",
-                        "play in English (English item names) while reading quest text in Japanese.")
+                        "\"auto\" = the game language. Or a Minecraft locale such as \"ja_jp\", \"ko_kr\", \"fr_fr\":",
+                        "play in one language (its item names) while reading quest text in another.",
+                        "Any of PLaMo 3 Translate's 53 languages: ar az be bg bn ca ceb de en es et eu fa fr gu he hi",
+                        "hr hu hy id it ja jv ka kk km ko lt lv ml mr ms my ne nl pa pl ru si sk sl sr sw ta te th",
+                        "tl ur uz vi zh (zh_cn, zh_tw). Others (pt, tr, uk, sv, cs, ...) are not supported by the model.")
                 .translation("ftbqtranslate.configuration.targetLanguage")
                 .define("targetLanguage", "auto", TranslateConfig::isLocaleSetting);
         AUTO_SHOW_CACHED = b.comment(
@@ -67,6 +78,13 @@ public final class TranslateConfig {
         FORM = b.comment("Japanese only: POLITE (desu/masu) or PLAIN.")
                 .translation("ftbqtranslate.configuration.form")
                 .defineEnum("form", Form.POLITE);
+        ITEM_NAMES = b.comment(
+                        "Item, block and other names in translated text.",
+                        "GAME: as the game shows them, so they match JEI and tooltips (English names when the",
+                        "      game runs in English and targetLanguage is another language).",
+                        "TRANSLATED: in the translation language, from the mods' own language files.")
+                .translation("ftbqtranslate.configuration.itemNames")
+                .defineEnum("itemNames", ItemNames.GAME);
         b.pop();
 
         b.push("engine");

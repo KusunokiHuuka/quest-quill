@@ -12,7 +12,11 @@ public final class Markup {
     }
 
     public enum Kind {
-        /** Not sent to the model: blank, image, page break, link, custom component, unparsable, or no Latin letters. */
+        /**
+         * Not sent to the model: blank, image, page break, link, custom component, unparsable, or no
+         * letters at all. Whether a line is already in the target language is decided later, with
+         * the languages known ({@code LineTranslator}).
+         */
         PASSTHROUGH,
         LEGACY,
         JSON
@@ -56,7 +60,7 @@ public final class Markup {
             marked = LegacyLine.parse(line, syntax);
             kind = Kind.LEGACY;
         }
-        return hasLatinLetter(marked.plainText()) ? new Parsed(kind, marked) : PASS;
+        return hasLetter(marked.plainText()) ? new Parsed(kind, marked) : PASS;
     }
 
     /** Readable text of a line (no codes, no tags), or the line itself when it is not translatable. */
@@ -65,13 +69,7 @@ public final class Markup {
         return p.translatable() ? p.marked().plainText() : "";
     }
 
-    private static boolean hasLatinLetter(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            char c = s.charAt(i);
-            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
-                return true;
-            }
-        }
-        return false;
+    private static boolean hasLetter(String s) {
+        return s.codePoints().anyMatch(Character::isLetter);
     }
 }

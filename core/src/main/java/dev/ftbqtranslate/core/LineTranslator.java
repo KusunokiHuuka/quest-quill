@@ -3,12 +3,14 @@ package dev.ftbqtranslate.core;
 import dev.ftbqtranslate.core.cache.CacheKey;
 import dev.ftbqtranslate.core.cache.TranslationCache;
 import dev.ftbqtranslate.core.engine.GenerationOptions;
+import dev.ftbqtranslate.core.engine.OutputTruncatedException;
 import dev.ftbqtranslate.core.engine.TranslationBackend;
 import dev.ftbqtranslate.core.glossary.GlossaryIndex;
 import dev.ftbqtranslate.core.markup.MarkedLine;
 import dev.ftbqtranslate.core.markup.Markup;
 import dev.ftbqtranslate.core.markup.MarkupException;
 import dev.ftbqtranslate.core.prompt.GlossaryEntry;
+import dev.ftbqtranslate.core.prompt.Languages;
 import dev.ftbqtranslate.core.prompt.PfmlPrompt;
 import dev.ftbqtranslate.core.schedule.TranslationScheduler;
 import dev.ftbqtranslate.core.schedule.TranslationScheduler.Priority;
@@ -17,8 +19,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
@@ -33,11 +35,17 @@ import java.util.function.Supplier;
  *   <li>keep the original line ({@link Outcome#ORIGINAL}), not cached, so it is retried next time.</li>
  * </ol>
  * A backend failure (server down) fails the future instead: that is not a translation result.
+ * Output cut off at the token limit counts as a failed attempt, never as a translation.
+ *
+ * <p>Works the same for every language PLaMo supports ({@link Languages}): a line already written
+ * in the target language's script (and not the source's) is passed through, and a line not
+ * written in the declared source language is sent without a source language, so the model
+ * detects it (an English quest file with some Chinese lines, say).
  */
 public final class LineTranslator {
 
     public enum Outcome {
-        /** Nothing to translate (blank, image, already in the target language, ...). */
+        /** Nothing to translate (blank, image, no letters, already in the target language, ...). */
         PASSTHROUGH,
         CACHED,
         TRANSLATED,
@@ -49,7 +57,6 @@ public final class LineTranslator {
     public record Result(String text, Outcome outcome) {
     }
 
-    private static final Set<String> NO_SPACE_LANGS = Set.of("ja", "ja-easy", "zh-hans", "zh-hant");
     private static final double RETRY_TEMPERATURE = 0.3;
 
     private final TranslationBackend backend;
@@ -81,7 +88,7 @@ public final class LineTranslator {
      */
     public Optional<String> cached(String line) {
         Markup.Parsed p = Markup.parse(line, settings.tagSyntax());
-        if (!p.translatable()) {
+        if (!translatable(p)) {
             return Optional.of(line);
         }
         return cache.get(CacheKey.of(fingerprint, line)).map(TranslationCache.Entry::value);
@@ -93,7 +100,7 @@ public final class LineTranslator {
      */
     public CompletableFuture<Result> translate(String line, String context, Priority priority, Object group, boolean force) {
         Markup.Parsed p = Markup.parse(line, settings.tagSyntax());
-        if (!p.translatable()) {
+        if (!translatable(p)) {
             return CompletableFuture.completedFuture(new Result(line, Outcome.PASSTHROUGH));
         }
         String key = CacheKey.of(fingerprint, line);
@@ -130,11 +137,25 @@ public final class LineTranslator {
         return mine;
     }
 
+    /** Has letters, and is not already in the target language. */
+    private boolean translatable(Markup.Parsed p) {
+        return p.translatable() && !Languages.alreadyIn(p.marked().plainText(), settings.sourceLang(), settings.targetLang());
+    }
+
+    /** The declared source language, or null (let the model detect it) when the line is not in it. */
+    private String promptSourceLang(String plainText) {
+        return Languages.get(settings.sourceLang())
+                .filter(l -> l.writtenIn(plainText))
+                .map(Languages.Language::code)
+                .orElse(null);
+    }
+
     private CompletableFuture<Result> run(MarkedLine marked, String line, String context, Priority priority, Object group) {
         List<GlossaryEntry> terms = settings.glossaryLimit() > 0
                 ? glossary.get().match(marked.plainText(), settings.glossaryLimit())
                 : List.of();
-        String prompt = prompt(marked.source(), context, terms);
+        String sourceLang = promptSourceLang(marked.plainText());
+        String prompt = prompt(marked.source(), sourceLang, context, terms);
         int len = marked.source().length();
 
         return call(prompt, len, 0, priority, group)
@@ -151,7 +172,7 @@ public final class LineTranslator {
                         if (marked.styledCount() == 0) {
                             return done(line, Outcome.ORIGINAL);
                         }
-                        String stripped = prompt(marked.strippedSource(), context, terms);
+                        String stripped = prompt(marked.strippedSource(), sourceLang, context, terms);
                         return call(stripped, marked.strippedSource().length(), 0, priority, group)
                                 .thenApply(out3 -> rebuildStripped(marked, out3)
                                         .map(s -> new Result(s, Outcome.STRIPPED))
@@ -160,13 +181,20 @@ public final class LineTranslator {
                 });
     }
 
-    private String prompt(String input, String context, List<GlossaryEntry> terms) {
-        return PfmlPrompt.build(input, settings.sourceLang(), settings.targetLang(), settings.form(), context, terms);
+    private String prompt(String input, String sourceLang, String context, List<GlossaryEntry> terms) {
+        return PfmlPrompt.build(input, sourceLang, settings.targetLang(), settings.form(), context, terms);
     }
 
+    /** Cut-off output becomes "", which every rebuild rejects, so the next fallback step runs. */
     private CompletableFuture<String> call(String prompt, int sourceChars, double temperature, Priority priority, Object group) {
-        GenerationOptions opts = GenerationOptions.forSource(sourceChars, temperature);
-        return scheduler.submit(priority, group, () -> backend.complete(prompt, opts));
+        GenerationOptions opts = GenerationOptions.forSource(sourceChars, Languages.tokensPerChar(settings.targetLang()), temperature);
+        return scheduler.submit(priority, group, () -> backend.complete(prompt, opts))
+                .exceptionallyCompose(e -> {
+                    Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
+                    return cause instanceof OutputTruncatedException
+                            ? CompletableFuture.completedFuture("")
+                            : CompletableFuture.failedFuture(cause);
+                });
     }
 
     private static CompletableFuture<Result> done(String text, Outcome outcome) {
@@ -197,14 +225,14 @@ public final class LineTranslator {
         }
     }
 
-    /** Lines are single-line: newlines in the output are joined (without a space for CJK targets). */
+    /** Lines are single-line: newlines in the output are joined (without a space where words have none). */
     String clean(String output) {
         String s = output.strip();
         int junk = s.indexOf("<|plamo:");
         if (junk >= 0) {
             s = s.substring(0, junk).strip();
         }
-        String joiner = NO_SPACE_LANGS.contains(settings.targetLang()) ? "" : " ";
+        String joiner = Languages.noSpaces(settings.targetLang()) ? "" : " ";
         return s.replaceAll("\\s*\\R\\s*", joiner);
     }
 

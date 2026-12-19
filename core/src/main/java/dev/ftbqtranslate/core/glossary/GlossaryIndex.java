@@ -1,6 +1,7 @@
 package dev.ftbqtranslate.core.glossary;
 
 import dev.ftbqtranslate.core.prompt.GlossaryEntry;
+import dev.ftbqtranslate.core.prompt.Languages;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -66,10 +67,32 @@ public final class GlossaryIndex {
     }
 
     /**
-     * @param source language-file entries in the source language (key -> text)
-     * @param target the same keys in the target language
+     * @param source     language-file entries in the source language (key -> text)
+     * @param target     the same keys in the target language
+     * @param targetLang PFML code of {@code target}: a name not written in that language's script
+     *                   (an English name in a Korean file) is an untranslated entry and skipped
      */
-    public static GlossaryIndex build(Map<String, String> source, Map<String, String> target, Predicate<String> keyFilter) {
+    public static GlossaryIndex build(Map<String, String> source, Map<String, String> target, Predicate<String> keyFilter,
+                                      String targetLang) {
+        Predicate<String> translated = Languages.get(targetLang)
+                .filter(l -> !l.latin())
+                .<Predicate<String>>map(l -> l::usesScript)
+                .orElse(t -> true); // Latin-script targets: only identical names are untranslated
+        return build(source, target, keyFilter, translated, false);
+    }
+
+    /**
+     * Every name maps to itself: the translation keeps the names as the game shows them, e.g.
+     * English item names in Japanese quest text when the game runs in English.
+     *
+     * @param source language-file entries in the source language (key -> text)
+     */
+    public static GlossaryIndex buildIdentity(Map<String, String> source, Predicate<String> keyFilter) {
+        return build(source, source, keyFilter, t -> true, true);
+    }
+
+    private static GlossaryIndex build(Map<String, String> source, Map<String, String> target, Predicate<String> keyFilter,
+                                       Predicate<String> translated, boolean identity) {
         // source term (lower-case) -> target -> votes; vanilla entries get a head start on ties.
         Map<String, Map<String, Integer>> votes = new HashMap<>();
         Map<String, String> displayForm = new HashMap<>();
@@ -80,13 +103,19 @@ public final class GlossaryIndex {
             }
             String tgt = target.get(key);
             String src = e.getValue();
-            if (tgt == null || !usable(src) || !usable(tgt)) {
+            // 3+ characters keeps junk out of the source side; a target name can be one CJK word (金床)
+            if (tgt == null || !usable(src, 3) || !usable(tgt, 1)) {
                 continue;
             }
             src = src.strip();
             tgt = tgt.strip();
-            if (src.equalsIgnoreCase(tgt) || isAscii(tgt) || words(src).length == 0) {
-                continue; // untranslated, or not something we can match
+            if (words(src).length == 0) {
+                continue; // not something we can match
+            }
+            if (identity) {
+                tgt = src;
+            } else if (src.equalsIgnoreCase(tgt) || !translated.test(tgt)) {
+                continue; // untranslated
             }
             String lower = src.toLowerCase(Locale.ROOT);
             displayForm.putIfAbsent(lower, src);
@@ -205,21 +234,12 @@ public final class GlossaryIndex {
         return sb.substring(0, end);
     }
 
-    private static boolean usable(String s) {
+    private static boolean usable(String s, int minChars) {
         if (s == null) {
             return false;
         }
         String t = s.strip();
-        return t.length() >= 3 && t.length() <= MAX_TERM_CHARS
+        return t.length() >= minChars && t.length() <= MAX_TERM_CHARS
                 && t.indexOf('%') < 0 && t.indexOf('§') < 0 && t.indexOf('\n') < 0 && !t.contains("<|");
-    }
-
-    private static boolean isAscii(String s) {
-        for (int i = 0; i < s.length(); i++) {
-            if (s.charAt(i) > 0x7f) {
-                return false;
-            }
-        }
-        return true;
     }
 }

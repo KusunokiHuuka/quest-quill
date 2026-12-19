@@ -1,6 +1,7 @@
 package dev.ftbqtranslate.core;
 
 import dev.ftbqtranslate.core.engine.BackendException;
+import dev.ftbqtranslate.core.engine.OutputTruncatedException;
 import dev.ftbqtranslate.core.engine.GenerationOptions;
 import dev.ftbqtranslate.core.engine.TranslationBackend;
 import dev.ftbqtranslate.core.prompt.PfmlPrompt;
@@ -16,6 +17,7 @@ final class FakeBackend implements TranslationBackend {
     final List<GenerationOptions> options = new ArrayList<>();
     private final List<UnaryOperator<String>> answers;
     private boolean down;
+    private boolean truncating;
 
     /** Each call uses the next answer; the last one repeats. */
     @SafeVarargs
@@ -26,6 +28,13 @@ final class FakeBackend implements TranslationBackend {
 
     static FakeBackend identity() {
         return new FakeBackend(UnaryOperator.identity());
+    }
+
+    /** Every answer stops at the token limit. */
+    static FakeBackend truncating() {
+        FakeBackend b = identity();
+        b.truncating = true;
+        return b;
     }
 
     FakeBackend down() {
@@ -40,6 +49,9 @@ final class FakeBackend implements TranslationBackend {
         }
         prompts.add(prompt);
         options.add(opts);
+        if (truncating) {
+            return CompletableFuture.failedFuture(new OutputTruncatedException("cut"));
+        }
         UnaryOperator<String> a = answers.get(Math.min(prompts.size() - 1, answers.size() - 1));
         return CompletableFuture.completedFuture(a.apply(inputOf(prompt)));
     }

@@ -38,8 +38,13 @@ public final class OpenAiChatBackend extends HttpJsonBackend {
         body.addProperty("stream", false);
         return post("v1/chat/completions", body).thenApply(json -> {
             try {
-                return json.getAsJsonArray("choices").get(0).getAsJsonObject()
-                        .getAsJsonObject("message").get("content").getAsString();
+                JsonObject choice = json.getAsJsonArray("choices").get(0).getAsJsonObject();
+                if (choice.has("finish_reason") && "length".equals(choice.get("finish_reason").getAsString())) {
+                    throw new OutputTruncatedException(name() + ": output cut off at " + options.maxTokens() + " tokens");
+                }
+                return choice.getAsJsonObject("message").get("content").getAsString();
+            } catch (OutputTruncatedException e) {
+                throw e;
             } catch (RuntimeException e) {
                 throw new BackendException(name() + ": unexpected response: " + abbreviate(json.toString()), e);
             }

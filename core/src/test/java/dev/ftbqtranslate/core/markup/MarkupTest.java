@@ -17,7 +17,10 @@ class MarkupTest {
             "[not json|LEGACY",
             "[lenient, json]|JSON",
             "{key.only}|PASSTHROUGH",
-            "既に日本語の行|PASSTHROUGH",
+            // whether a line is already in the target language is LineTranslator's call
+            "既に日本語の行|LEGACY",
+            "Уже по-русски|LEGACY",
+            "12 / 34 = 0.35|PASSTHROUGH",
             "&a---&r|PASSTHROUGH",
             "Plain English|LEGACY",
             "[\"JSON line\"]|JSON",

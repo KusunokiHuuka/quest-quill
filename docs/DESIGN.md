@@ -1,12 +1,13 @@
 # FTB Quest Translate: design
 
-Translates FTB Quests text into Japanese (or another language) inside the game, using PLaMo 3
-Translate running locally. Nothing is sent to an external service.
+Translates FTB Quests text inside the game into any of the 53 languages PLaMo 3 Translate
+supports, using it locally. Nothing is sent to an external service. Japanese is the language it
+was first built and measured for; nothing in the pipeline is specific to it (see "Languages").
 
 ## Principles
 
 - No inference until the player presses `G` in the quest book: no model, no server, no glossary
-  build. The only earlier work is loading the cache file when the quest book first opens, and only
+  build (the glossary is built right before the first translation). The only earlier work is loading the cache file when the quest book first opens, and only
   if `autoShowCached` is on (see Phase 2).
 - Inference runs in a separate process (`llama-server`). Minecraft's threads never wait on it.
 - A line is translated once. The result is cached on disk and reused across modpacks and Minecraft versions.
@@ -20,7 +21,7 @@ core/             Minecraft-independent Java 21 (unit tested). Shared by every p
   engine/         HTTP backends (llama-server, OpenAI-compatible chat)
   runtime/        Phase 3: pinned downloads, install, llama-server process, managed backend
   cache/          JSONL translation cache
-  glossary/       mod item/block names (en -> ja) matched per line
+  glossary/       mod item/block names (en -> ja, or en -> en with itemNames=game) matched per line
   schedule/       priority queue with bounded concurrency
   LineTranslator, QuestTextTranslator
 neoforge-1.21.1/  Phase 2: mixin, keys, screen refresh, config. One such module per MC version.
@@ -37,7 +38,7 @@ the quest title plus two lines before and one after go into PLaMo's `context` sl
 
 | Line | Handling |
 |---|---|
-| blank, `{image:…}`, `{open_url:…}`, `{@pagebreak}`, `ftb:custom` JSON, unparsable JSON, no Latin letters | passed through |
+| blank, `{image:…}`, `{open_url:…}`, `{@pagebreak}`, `ftb:custom` JSON, unparsable JSON, no letters at all, already in the target language (see "Languages") | passed through |
 | `[...]` / `{...}` JSON component | JSON markup |
 | anything else | legacy markup |
 
@@ -90,9 +91,55 @@ capitalised mid-sentence and not next to another capitalised word (avoids "Light
 "Beam Optics"). At most 16 terms per line. Continuum 2: 12,081 terms from 339 jars + vanilla in
 0.5 s; it changed 73 of 200 sampled lines, mostly to the mods' official names.
 
+In game (Phase 4, `GlossaryLoader`) the same files are read through the resource manager
+(`lang/<locale>.json` of every namespace, resource packs included, later packs winning, as
+`ClientLanguage` does), on the io thread, when the first translation is requested. Translations
+wait for it (≈0.7 s for 340 mods), because the glossary is not in the cache key: a line translated
+without it would stay that way. Dropped on every resource reload (resource packs, game language),
+rebuilt on next use.
+
 **Scheduling.** One dispatcher thread (minimum priority), concurrency = server slots (default
 2). Interactive (`G`) jumps ahead of batch (`Shift+G`); queued batch jobs can be cancelled per
 chapter. Requests for the same line share one call.
+
+## Languages
+
+`core/prompt/Languages` lists the 53 languages of the model card, each with its scripts, whether
+it puts spaces between words, and an output-token factor. Everything language-specific goes
+through it; no code path checks for Japanese except the `form` option, which only Japanese has.
+
+- **Supported only.** A Minecraft locale maps to a PFML code (`zh_cn` → `zh-hans`, `fil_ph` →
+  `tl`, else the part before `_`). Codes outside the 53 are refused with a message naming the
+  language. Measured on 2B: asked for `pt` it answers in Vietnamese, `uk` in Italian, `cs` in
+  Hungarian, `el` in Spanish, `da` in Thai, so attempting them would show the wrong language.
+  Of Minecraft 1.21.1's 144 locales, those of the 53 languages work (all English, Spanish,
+  French, German, Dutch, Chinese variants, ...); Portuguese, Turkish, Ukrainian, Swedish, Czech,
+  Finnish, Greek, Romanian, Danish, Norwegian and the joke/constructed locales do not.
+- **Already in the target language.** A line passes through when it has letters of the target's
+  script and none of the source's (kana for Japanese, Han without kana/Hangul for Chinese, Hangul
+  for Korean, the script otherwise). Two languages that share a script (English and French) cannot
+  be told apart, so such lines are translated. Lines with no letters at all always pass through.
+  (Phase 1 passed through every line without a Latin letter, which only works for English
+  sources.)
+- **Source language.** Declared from the quest file's fallback locale. A line not written in it
+  (Chinese text in an `en_us` file) is sent without a source language, so the model detects it.
+- **Output length.** The token budget per line is `source chars × factor + 32`. Factors are the
+  measured maximum tokens per source character over three quest lines on 2B, × 1.5, at least 1:
+  1 for Japanese, Chinese and most European languages; Korean 1.75, Hindi 3.25, Tamil 4, Khmer
+  5.5, Telugu 7, Malayalam and Sinhala 8, Burmese 8.5. The old fixed `chars + 32` would have cut
+  off about 15 languages. The managed server's context per slot follows the target language
+  (1024 → 8192 for Burmese; the server restarts when the target changes). VRAM cost is small:
+  2B with 2 slots used +1,747 MiB at a 2,048-token context and +1,974 MiB at 16,384.
+- **Cut-off output** (`stop_type: limit`, OpenAI `finish_reason: length`) is a failed attempt: it
+  is retried and then left original, never cached.
+- **Joining lines** in an answer uses no space for Japanese, Chinese, Thai, Khmer and Burmese.
+- **Glossary**: for a non-Latin target, a name not written in its script is an untranslated
+  entry and skipped (`Anvil` in a Korean file); for Latin targets only names identical to the
+  source are. Target names may be one character long (金床 has two), source names need three.
+  Matching assumes a source with spaces between words and capitalised names, i.e. English or
+  another European language.
+- Not localized yet: the mod's own messages exist in English and Japanese only; other game
+  languages see English.
 
 ## Minecraft side (Phase 2, 1.21.1 NeoForge: done)
 
@@ -114,8 +161,17 @@ their Maven repositories). Client-only mod; `core` is shipped inside the mod jar
 - Resolved text is memoised per object field and dropped whenever a translation arrives, a state
   changes or the config changes, so repeated lookups cost a map read.
 - `G` in the quest screen: translate the open quest, or switch it between translated and original
-  (see `autoShowCached`). `Shift+G`: the whole chapter. `Ctrl+G`: re-translate ignoring the cache.
-  Ignored while a text field (search box) has focus. Rebindable.
+  (see `autoShowCached`). Ignored while a text field (search box) has focus. Rebindable.
+- `Shift+G` (Phase 4): the selected chapter (its title, subtitle and every quest) at batch
+  priority, so a `G` on another quest jumps ahead. Every quest of the chapter is set to
+  `TRANSLATED`. Pressed again while it runs: cancels the queued lines (the 1–2 in flight finish).
+  Pressed when everything is cached: just shows the chapter translated. The overlay shows
+  "翻訳中 x/y (Shift+G で中止)".
+- `Ctrl+G` (Phase 4): the open quest again with `force`, replacing its cache entries (official and
+  override fields are left alone). Useful after switching models or when a line came out wrong.
+- Key matching uses the modifier bits of the key event, not the keyboard state, with
+  NeoForge's `KeyModifier` on the mappings (`Ctrl` is `Cmd` on macOS), so all three are rebindable
+  in the controls screen.
 
 ### Showing cached translations: `autoShowCached`
 
@@ -149,7 +205,12 @@ Each quest object has a display state, kept in memory per game session:
   3/12", notices ("open a quest first", "edit mode"), errors ("cannot reach the server at …",
   10 s). On the first failure of a quest the rest of its queued lines are cancelled.
 - G on a quest the server could not translate retries the missing lines.
-- Per-pack overrides: `config/ftbqtranslate/overrides/ja_jp.snbt` (Phase 4) beat the cache.
+- Overrides (Phase 4): `config/ftbqtranslate/overrides/<locale>.snbt`, in FTB Quests' own lang
+  format, so entries can be copied from `config/ftbquests/quests/lang/en_us.snbt` and translated.
+  A `README.txt` in that folder explains it. Precedence per field: **override > the pack's own
+  translation > machine translation**; `ORIGINAL` still shows the source. An overridden field
+  counts as official (never sent to the model). Re-read when its modification time changes,
+  checked each time the quest book opens; a parse error is shown in red and the file is ignored.
 
 ## Translation language independent of the game language (Phases 2 and 4)
 
@@ -159,7 +220,7 @@ text in Japanese. Two settings:
 | setting | values | default |
 |---|---|---|
 | `targetLanguage` | `auto` (= game language) or a Minecraft locale such as `ja_jp` | `auto` |
-| `itemNames` | `game` (names as the game shows them) or `translated` (names in the target language) | `game` |
+| `itemNames` | `GAME` (names as the game shows them) or `TRANSLATED` (names in the target language) | `GAME` |
 
 **`targetLanguage` (Phase 2).**
 - `auto`: translate into the game language; nothing to do when the game language is the quest
@@ -177,19 +238,28 @@ text in Japanese. Two settings:
   quest, so it must not happen when the book is first opened.
 - Overlay and messages stay in the game language.
 
-**`itemNames` (Phase 4, with the glossary).** The glossary maps each name to how the player sees
-it in game:
-- `game` with the game in English: glossary entries are identity pairs (`Fusion Reactor` →
-  `Fusion Reactor`), so the Japanese text keeps the English names the player sees in JEI.
-  Needs a `GlossaryIndex` build mode that accepts target == source and ASCII targets, built from
-  the game-language map alone.
-- `game` with the game in Japanese, or `translated`: the current behaviour (`en_us` → `ja_jp`
-  names).
-- The mode changes the output, so it joins the cache fingerprint (`TranslatorSettings`, bump
-  `PROMPT_VERSION`). The glossary contents themselves stay out of it.
-- Measure before shipping: bench run with identity entries, counting how often PLaMo keeps the
-  English names verbatim (PHASE0-style, 2B and 0.8B). If it is unreliable, protect names as atoms
-  instead.
+**`itemNames` (Phase 4: done).** The glossary maps each name to how the player sees it in game:
+- `GAME` with the game in the quest's source language (English) and another target: identity
+  entries (`Fusion Reactor` → `Fusion Reactor`) from the source-language files alone
+  (`GlossaryIndex.buildIdentity`: untranslated and ASCII names allowed), so the Japanese text keeps
+  the English names the player sees in JEI.
+- `GAME` with the game in the target language, or `TRANSLATED`: `en_us` → target-locale names.
+- Keeping names changes the output, so `TranslatorSettings.keepNames` appends `|keepNames` to the
+  cache fingerprint. Appended only when on, so no `PROMPT_VERSION` bump and existing caches stay
+  valid.
+- Measured before shipping (bench `--keep-names`, Continuum 2, the Phase 0 sample: 103 lines
+  naming 149 English mod/vanilla names; "kept" = the name appears verbatim in the output):
+
+  | model | ja names (`TRANSLATED`) | identity (`GAME`) |
+  |---|---|---|
+  | 0.8B | 5.4% kept | 85.2% kept |
+  | 2B | 1.3% kept | **90.6% kept** |
+  | 8B | — | 89.3% kept |
+
+  Tags were unaffected (all 199 lines first try). The misses are mostly lower-case generic
+  mentions ("tin, copper and silver cable", "item pipe settings"), where a Japanese word reads
+  fine, plus a few loose matches ("the end stone" → `The End`). So names are not protected as
+  atoms.
 
 ## Inference server (Phase 3: done)
 
@@ -247,7 +317,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
 
 0. **done** ([PHASE0.md](PHASE0.md), `bench/`). Open: VRAM next to a running game (needs the
    player).
-1. **core** — done. `gradlew :core:test` (117 tests, plus opt-in corpus and real-server tests). With
+1. **core** — done. `gradlew :core:test` (134 tests, plus opt-in corpus and real-server tests). With
    `-Pftbq.lang=<en_us.snbt>` it also round-trips a whole modpack (Continuum 2: 4,596 lines, all
    rendering identically; 4,268 of 4,270 legacy lines byte-identical). Checked end to end against
    PLaMo 3 2B on the whole pack in Phase 0: 4,281 of 4,282 lines translated with tags intact.
@@ -258,7 +328,13 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
    a partial official `ja_jp`, `autoShowCached` off, and a stopped server.
 3. **Managed server** — done. Pinned llama.cpp + model download with consent, resume and SHA-256
    checks, start on first `G`, warm-up, idle stop, crash cleanup, progress overlay.
-4. Glossary from language files (with `itemNames`), `Shift+G`, `Ctrl+G`, config screen, overrides.
+4. **Glossary, chapters, overrides** — done. Name glossary from the loaded language files
+   (`itemNames`, measured above), `Shift+G` (chapter, cancellable), `Ctrl+G` (re-translate),
+   `config/ftbqtranslate/overrides/<locale>.snbt`; the config screen is NeoForge's generic one.
+   Checked in game (`-Pdevtest.script=p4`): override shown, `Ctrl+G` re-sends, `Shift+G` on a
+   7-quest chapter translated all 7, again sent nothing, `Shift+G` twice on a 145-quest chapter
+   stopped it (12/145 done); English game + `ja_jp` target kept "Fusion Reactor", "Plasma
+   Turbine", "IV Energy Input Hatch" in English inside the Japanese text.
 5. Optional `lang/ja_jp.snbt` export so pack authors can ship translations; ports.
 
 ## In-game check (development)
@@ -274,9 +350,15 @@ translation, screenshots again, presses `G` again, and writes what the book show
   from the copy.
 - `options.txt` (`lang:`), `config/ftbqtranslate-client.toml` in `run/devtest` select the case.
 - Properties: `-Pdevtest.quests=<hex ids>`, `-Pdevtest.count=3`, `-Pdevtest.label=<name>`,
+  `-Pdevtest.script=quests|p4` (`p4`: writes an override for the first quest, then `Ctrl+G`,
+  `Shift+G` on the smallest chapter, again, and `Shift+G` start/stop on the biggest; PASS/FAIL
+  lines in the report),
   `-Pdevtest.home=<dir>` (translation cache, default `run/devtest-home`, never the shared one).
 - `MANAGED` mode (default) installs into `run/devtest-home`: the first run shows the consent screen
   (the test accepts it) and downloads. Hard-link an existing model into
   `run/devtest-home/models/` to skip the 1.8 GB download (it is then only hashed). `EXTERNAL`
   mode needs a server at `serverUrl`.
+- Mod names in the dev client: only vanilla and FTB are loaded, so to see pack names in the
+  glossary put the mods' `en_us.json` (and target-language files) in a resource pack under
+  `run/devtest/resourcepacks/` and enable it in `options.txt`.
 

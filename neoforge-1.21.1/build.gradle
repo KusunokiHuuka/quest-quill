@@ -48,7 +48,7 @@ neoForge {
             gameDirectory = project.file(findProperty('devtest.dir') ?: 'run/devtest')
             systemProperty 'forge.logging.console.level', 'info'
             systemProperty 'ftbqtranslate.devtest', 'true'
-            ['quests', 'count', 'label'].each { k ->
+            ['quests', 'count', 'label', 'script'].each { k ->
                 if (project.hasProperty("devtest.${k}")) {
                     systemProperty "ftbqtranslate.devtest.${k}", project.property("devtest.${k}")
                 }
