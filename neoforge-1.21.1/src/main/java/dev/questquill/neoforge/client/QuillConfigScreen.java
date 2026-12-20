@@ -88,7 +88,9 @@ public final class QuillConfigScreen extends ConfigurationScreen.ConfigurationSe
                                     clearStatus = err == null
                                             ? Component.translatable("questquill.configuration.clearCache.done", n)
                                             : Component.translatable("questquill.configuration.clearCache.failed");
-                                    rebuild();
+                                    if (minecraft.screen == this) { // not closed while deleting
+                                        rebuild();
+                                    }
                                 }));
                             }
                             minecraft.setScreen(this);

@@ -16,7 +16,9 @@ Up to 0.1.1 the cache, runtime and models were in one folder shared by every ins
 (`%LOCALAPPDATA%\questquill`, or `ftbqtranslate` before the rename; `~/Library/Application
 Support/…` or `$XDG_DATA_HOME`/`~/.local/share/…` elsewhere). On start (on the io thread, before
 the cache loads) the mod moves that folder's `models/` and `runtime/` into the instance, file by
-file where the instance has none yet (a rename on one drive), and deletes the rest. The old
+file where the instance has none yet, and deletes the rest. On one drive each move is a rename;
+across drives a file is copied as `<name>.part` and renamed when complete, so a copy cut short
+by closing the game never passes for the file (and its original is not deleted). The old
 cache is dropped: it mixed every instance's text and cannot be split. Whatever is in use (a game
 still running an old version) stays and is tried again at the next start. Not done when
 `QUESTQUILL_HOME` is set.
@@ -103,9 +105,11 @@ append-only JSONL in the instance (`questquill/cache/translations.jsonl`), last 
 compacted when it grows 1.5x past its entries. A lock file serializes writers (two games
 started from one instance); a torn last line from a crash is skipped and never swallows the next append. The
 glossary is not in the key; a forced re-translation (`Ctrl+G`) overwrites an entry. The
-settings screen's first page has "Saved translations: Delete all" (after a confirmation): it
-empties the map and the file under the file lock, so a batch being flushed cannot come back,
-then resets what is shown as a config change does. Translations still running are kept.
+settings screen's first page has "Translation cache: Delete all" (after a confirmation). It
+first drops the queued requests of running batches (so a chapter being translated does not
+fill the cache again), then, under the file lock, empties the file and only then the map (a
+file that cannot be emptied leaves both as they were; a batch being flushed cannot come back),
+then resets what is shown as a config change does. Lines already sent to the server are kept.
 
 **Glossary.** From all mods' `en_us`/`ja_jp`: only `item. block. fluid. entity. effect.
 enchantment. biome.` keys, no tooltips or descriptions, 3–48 chars, target not ASCII, most common

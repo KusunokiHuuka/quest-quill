@@ -8,6 +8,7 @@ import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TranslationCacheTest {
@@ -67,6 +68,21 @@ class TranslationCacheTest {
         try (TranslationCache c = TranslationCache.open(file)) {
             assertEquals(1, c.size());
             assertEquals("三", c.get("c").orElseThrow().value());
+        }
+    }
+
+    @Test
+    void aClearThatCannotEmptyTheFileKeepsEverything() throws Exception {
+        Path file = dir.resolve("ja.jsonl");
+        try (TranslationCache c = TranslationCache.open(file)) {
+            c.put("a", "一", TranslationCache.Quality.OK);
+            c.flush();
+            Files.delete(file);
+            Files.createDirectory(file); // stands in for a file that cannot be written
+
+            assertThrows(java.io.IOException.class, c::clear);
+            assertEquals("一", c.get("a").orElseThrow().value(), "memory still matches what was saved");
+            Files.delete(file);
         }
     }
 

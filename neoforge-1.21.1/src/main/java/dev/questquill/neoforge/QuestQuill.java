@@ -51,13 +51,17 @@ public final class QuestQuill {
         List<Runnable> onConfigChanged = new ArrayList<>();
         List<Runnable> onResourcesReloaded = new ArrayList<>();
 
-        // the settings screen's "delete saved translations": what is shown goes back to the original
+        // the settings screen's "delete saved translations". Queued batch requests are dropped
+        // first, so a chapter being translated does not fill the cache again; then what is shown
+        // goes back to the original
         container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> QuillConfigScreen.create(mod, parent,
-                () -> service.clearCache().thenApplyAsync(n -> {
+                () -> {
                     ui.resetProgress();
-                    onConfigChanged.forEach(Runnable::run);
-                    return n;
-                }, Minecraft.getInstance())));
+                    return service.clearCache().thenApplyAsync(n -> {
+                        onConfigChanged.forEach(Runnable::run);
+                        return n;
+                    }, Minecraft.getInstance());
+                }));
 
         modBus.addListener(RegisterKeyMappingsEvent.class, e -> {
             e.register(TranslateUi.TRANSLATE_KEY);

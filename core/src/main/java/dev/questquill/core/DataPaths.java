@@ -1,9 +1,11 @@
 package dev.questquill.core;
 
 import java.io.IOException;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -29,6 +31,8 @@ public final class DataPaths {
     public static final String LEGACY_DIR_NAME = "ftbqtranslate";
     /** Kept from the old shared folder: the downloads (gigabytes). Everything else there is dropped. */
     private static final List<String> KEPT = List.of("models", "runtime");
+    /** A file being copied across drives, see {@link #moveFile}. */
+    static final String PART_SUFFIX = ".part";
 
     private DataPaths() {
     }
@@ -134,12 +138,34 @@ public final class DataPaths {
         // the installer checks the hash again when they do not match
         for (Path entry : entries) {
             Path target = to.resolve(entry.getFileName().toString());
+            if (entry.getFileName().toString().endsWith(PART_SUFFIX)) {
+                continue; // a temporary copy, never one of the downloads
+            }
             if (Files.isDirectory(entry)) {
                 merge(entry, target);
             } else if (!Files.exists(target)) {
-                Files.move(entry, target);
+                moveFile(entry, target);
             }
         }
+    }
+
+    /**
+     * A rename on one drive. Across drives the file is copied under a temporary name and renamed
+     * when complete: a copy cut short (the game closed during it) never takes the file's name, so
+     * the next start copies it again instead of keeping the broken one and deleting the original.
+     */
+    static void moveFile(Path from, Path to) throws IOException {
+        Path part = to.resolveSibling(to.getFileName() + PART_SUFFIX);
+        try {
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+            Files.deleteIfExists(part); // left by an earlier copy that was cut short
+            return;
+        } catch (AtomicMoveNotSupportedException e) {
+            // another drive
+        }
+        Files.copy(from, part, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+        Files.move(part, to, StandardCopyOption.ATOMIC_MOVE);
+        Files.delete(from);
     }
 
     private static void deleteTree(Path root) throws IOException {
