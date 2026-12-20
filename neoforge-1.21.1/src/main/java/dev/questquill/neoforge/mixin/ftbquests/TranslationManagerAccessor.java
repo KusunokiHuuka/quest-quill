@@ -1,4 +1,4 @@
-package dev.questquill.neoforge.mixin;
+package dev.questquill.neoforge.mixin.ftbquests;
 
 import dev.ftb.mods.ftbquests.quest.translation.TranslationManager;
 import dev.ftb.mods.ftbquests.quest.translation.TranslationTable;

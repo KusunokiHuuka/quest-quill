@@ -1,7 +1,7 @@
 # Quest Quill: design
 
-Translates FTB Quests text inside the game into any of the 53 languages PLaMo 3 Translate
-supports, using it locally. Nothing is sent to an external service. Japanese is the language it
+Translates FTB Quests quest books and GuideME guides inside the game into any of the 53 languages
+PLaMo 3 Translate supports, using it locally. Nothing is sent to an external service. Japanese is the language it
 was first built and measured for; nothing in the pipeline is specific to it (see "Languages").
 
 Formerly "FTB Quest Translate" (mod id `ftbqtranslate`). On first start the renamed mod moves the
@@ -29,7 +29,11 @@ core/             Minecraft-independent Java 21 (unit tested). Shared by every p
   glossary/       mod item/block names (en -> ja, or en -> en with translateItemNames OFF) matched per line
   schedule/       priority queue with bounded concurrency
   LineTranslator, QuestTextTranslator
-neoforge-1.21.1/  Phase 2: mixin, keys, screen refresh, config. One such module per MC version.
+neoforge-1.21.1/  Phase 2: mixins, keys, screen refresh, config. One such module per MC version.
+  client/         TranslateUi (keys, overlay, engine start, sending), TranslatorService, config screens
+  client/         TranslateController + QuestTextHook: FTB Quests (only when it is loaded)
+  client/guide/   GuideController + GuideHook + GuideMarkdown: GuideME (only when it is loaded)
+  mixin/          per book mod; QuillMixinPlugin applies each set only when its mod is there
 ```
 
 ## Translation pipeline (core, Phase 1: done)
@@ -177,6 +181,54 @@ their Maven repositories). Client-only mod; `core` is shipped inside the mod jar
 - Key matching uses the modifier bits of the key event, not the keyboard state, with
   NeoForge's `KeyModifier` on the mappings (`Ctrl` is `Cmd` on macOS), so all three are rebindable
   in the controls screen.
+
+Both book mods are optional (`neoforge.mods.toml`: `type = "optional"`). Their glue is only
+created when the mod is loaded (`FtbQuestsSupport`, `GuideSupport`), and their mixins are only
+applied then (`QuillMixinPlugin`), so the mod starts with either, both or neither (checked with
+`-Pdevtest.without=ftbquests,guideme`). What both share is in `TranslateUi`: the three keys, the
+overlay, the consent screen, loading the cache and sending lines with progress.
+
+### Guide books (GuideME)
+
+GuideME guides (AE2, Modern Industrialization, the Continuum Field Manual, ...) are Markdown pages
+with MDX-style tags (`<Color id="aqua">`, `<ItemLink id=".."/>`, `<Column>`), parsed by GuideME
+into an mdast tree and compiled to a document when a page is shown.
+
+- **Lines.** Every paragraph, heading and table cell is one line (`GuideMarkdown`), written as the
+  same JSON text component an FTB Quests line can be, so the whole pipeline applies unchanged:
+  tags, `NameGuard`, glossary, retries, cache. Each run of text is a component; the inline
+  elements around it (emphasis, strong, links, `<Color>` and other tags with content) are its
+  style, written as `"insertion": "qq:<n>"` naming the chain of elements. Anything else in the
+  line (`<ItemLink/>`, inline code, images, breaks) is an atom: `{"keybind": "qq@<n>"}`, a
+  placeholder for the model that comes back unchanged. Block containers (`<Column>`, lists, block
+  quotes, tables) are walked into; code blocks and block tags with no text are left alone. A soft
+  line break inside a paragraph becomes a space.
+- **Showing.** `MutableGuideMixin` routes `getParsedPage` through `GuideHook`: a page shown
+  translated is parsed again from its source (the original tree is shared with GuideME's search
+  and other screens) and every block whose translation is cached is rebuilt from it, each run in
+  fresh copies of its elements (adjacent runs share them); blocks not translated yet stay
+  original. The page's navigation title (frontmatter) is a line of its own; the sidebar is built
+  from pages with translated titles (`ModifyArg` on `NavigationTree.build` in `buildNavigation`)
+  and rebuilt when titles arrive. Built pages are memoised until a translation, state or config
+  changes.
+- **Keys.** In a guide screen: `G` the open page (and its title), with the same states as quests
+  (`autoShowCached`, `G` again for the original); `Shift+G` the whole guide at batch priority,
+  cancellable; `Ctrl+G` the page again with `force`. The context of a block is the page title and
+  its neighbouring blocks, as for quest description lines.
+- **Languages.** The source is the language GuideME loaded the page in (`en_us`, or the game
+  language when the guide ships a translated page). A page already in the target language is
+  never translated. With an explicit `targetLanguage` that differs from the game language, a
+  guide's own translated pages are not used (GuideME only loads the game language's).
+- Not translated: text inside tag attributes (tooltips, recipe or scene annotations), and
+  GuideME's search index, which keeps the original text.
+- GuideME's internals are hooked, so the mixins are only applied for the versions this was
+  written against (21.1.x, checked on 21.1.22); with another version guides are left alone and
+  the game still starts.
+- Checked in game (`-Pdevtest.script=guide`, a small test guide in `src/devtest/resources`):
+  `G` translated the page with its emphasis, link, `<ItemLink/>`, inline code and table intact,
+  and its sidebar title; `G` again showed the original; `Shift+G` translated all three pages and
+  every title. On a copy of the Continuum Field Manual (as a resource pack in `run/devtest`) the
+  start page and "What Caused the Collapse" came out translated, headings and sidebar included.
 
 ### Showing cached translations: `autoShowCached`
 
@@ -342,7 +394,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
 
 0. **done** ([PHASE0.md](PHASE0.md), `bench/`). Open: VRAM next to a running game (needs the
    player).
-1. **core** — done. `gradlew :core:test` (154 tests, plus opt-in corpus and real-server tests). With
+1. **core** — done. `gradlew :core:test` (156 tests, plus opt-in corpus and real-server tests). With
    `-Pftbq.lang=<en_us.snbt>` it also round-trips a whole modpack (Continuum 2: 4,596 lines, all
    rendering identically; 4,268 of 4,270 legacy lines byte-identical). Checked end to end against
    PLaMo 3 2B on the whole pack in Phase 0: 4,281 of 4,282 lines translated with tags intact.
@@ -364,7 +416,8 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
    7-quest chapter translated all 7, again sent nothing, `Shift+G` twice on a 145-quest chapter
    stopped it (12/145 done); English game + `ja_jp` target kept "Fusion Reactor", "Plasma
    Turbine", "IV Energy Input Hatch" in English inside the Japanese text.
-5. Optional `lang/ja_jp.snbt` export so pack authors can ship translations; ports.
+5. GuideME guides — done (see "Guide books"); FTB Quests and GuideME both optional.
+6. Optional `lang/ja_jp.snbt` export so pack authors can ship translations; ports.
 
 ## In-game check (development)
 
@@ -379,9 +432,13 @@ translation, screenshots again, presses `G` again, and writes what the book show
   from the copy.
 - `options.txt` (`lang:`), `config/questquill-client.toml` in `run/devtest` select the case.
 - Properties: `-Pdevtest.quests=<hex ids>`, `-Pdevtest.count=3`, `-Pdevtest.label=<name>`,
-  `-Pdevtest.script=quests|p4` (`p4`: writes an override for the first quest, then `Ctrl+G`,
-  `Shift+G` on the smallest chapter, again, and `Shift+G` start/stop on the biggest; PASS/FAIL
-  lines in the report),
+  `-Pdevtest.script=quests|p4|config|guide` (`p4`: writes an override for the first quest, then
+  `Ctrl+G`, `Shift+G` on the smallest chapter, again, and `Shift+G` start/stop on the biggest;
+  `guide`: `G`, `G`, `Shift+G` in a guide, `-Pdevtest.guide=<id>` (default the test guide
+  `questquill:devtest`), with `-Pdevtest.page=<page id>` one more page instead of `Shift+G`, for
+  big guides; PASS/FAIL lines in the report),
+  `-Pdevtest.without=ftbquests,guideme` (leave book mods out; without FTB Quests only startup and
+  the settings screen are checked),
   `-Pdevtest.home=<dir>` (translation cache, default `run/devtest-home`, never the shared one).
 - `MANAGED` mode (default) installs into `run/devtest-home`: the first run shows the consent screen
   (the test accepts it) and downloads. Hard-link an existing model into

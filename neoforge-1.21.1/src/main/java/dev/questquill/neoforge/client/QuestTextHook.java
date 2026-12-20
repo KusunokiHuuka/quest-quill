@@ -11,11 +11,8 @@ import dev.ftb.mods.ftbquests.quest.translation.TranslationTable;
 import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
 import dev.questquill.core.display.DisplayState;
-import dev.questquill.core.prompt.LanguageCodes;
-import dev.questquill.core.prompt.Languages;
 import dev.questquill.neoforge.TranslateConfig;
-import dev.questquill.neoforge.mixin.TranslationManagerAccessor;
-import net.minecraft.client.Minecraft;
+import dev.questquill.neoforge.mixin.ftbquests.TranslationManagerAccessor;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -55,10 +52,6 @@ public final class QuestTextHook {
 
     /** Resolved per lookup; the result for one object field. */
     private record Memo(int generation, Object source, Object result) {
-    }
-
-    /** Languages for one quest file. */
-    public record Langs(String sourceLocale, String targetLocale, String sourceLang, String targetLang) {
     }
 
     public static void init(TranslatorService s) {
@@ -163,30 +156,17 @@ public final class QuestTextHook {
      */
     @Nullable
     public static Langs langs(BaseQuestFile file) {
-        String target = targetLocale();
-        String source = file.getFallbackLocale();
-        String tl = LanguageCodes.fromMinecraft(target);
-        String sl = LanguageCodes.fromMinecraft(source);
-        if (tl.equals(sl) || !Languages.isSupported(tl) || !Languages.isSupported(sl)) {
-            return null;
-        }
-        return new Langs(source, target, sl, tl);
+        return Langs.forSource(file.getFallbackLocale());
     }
 
     /** The target or quest-text locale when the model cannot translate it, else null. */
     @Nullable
     public static String unsupportedLocale(BaseQuestFile file) {
-        String target = targetLocale();
-        if (!Languages.isSupported(LanguageCodes.fromMinecraft(target))) {
-            return target;
-        }
-        String source = file.getFallbackLocale();
-        return Languages.isSupported(LanguageCodes.fromMinecraft(source)) ? null : source;
+        return Langs.unsupportedLocale(file.getFallbackLocale());
     }
 
     public static String targetLocale() {
-        String explicit = TranslateConfig.explicitTargetLocale();
-        return explicit != null ? explicit : Minecraft.getInstance().options.languageCode;
+        return Langs.configuredTarget();
     }
 
     /** Same as FTB's private {@code TranslationManager.makeKey}. */

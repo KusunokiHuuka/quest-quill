@@ -2,16 +2,17 @@
 
 # Quest Quill
 
-FTB Quests のクエストを、ゲームの中でそのまま翻訳する Minecraft Mod です。
-翻訳には PFN の **PLaMo 3 Translate** をこの PC の中で動かして使います。クエストの文章が外部のサービスに送られることはありません。
+FTB Quests のクエストと、GuideME のガイドブック（AE2 や Modern Industrialization などの説明書）を、ゲームの中でそのまま翻訳する Minecraft Mod です。
+翻訳には PFN の **PLaMo 3 Translate** をこの PC の中で動かして使います。文章が外部のサービスに送られることはありません。
 
-*Translates FTB Quests in game with PLaMo 3 Translate running locally. Nothing leaves your PC.*
+*Translates FTB Quests and GuideME guides in game with PLaMo 3 Translate running locally. Nothing leaves your PC.*
 
 ## できること
 
 - クエストブックで **G**: 開いているクエストを翻訳します。もう一度押すと原文に戻ります。
 - **Shift+G**: 選んでいる章をまとめて翻訳します。翻訳中にもう一度押すと止まります。
 - **Ctrl+G**: 開いているクエストを訳し直します。
+- GuideME のガイドでも同じキーが使えます。**G** で開いているページ、**Shift+G** でガイド全体を翻訳し、**Ctrl+G** で訳し直します。左の目次も翻訳されます。
 - 一度訳した文は保存され、次からはすぐに表示されます。ほかのモッドパックとも共有されます。
 - パック同梱の訳があればそちらを優先します。自分で直した訳（上書き訳）はさらに優先されます。
 - ゲームは英語のまま、クエストだけ日本語で読むこともできます。
@@ -21,13 +22,14 @@ FTB Quests のクエストを、ゲームの中でそのまま翻訳する Minec
 
 ## 動作環境
 
-- Minecraft 1.21.1 / NeoForge 21.1 以上 / FTB Quests 2101.1 以上
+- Minecraft 1.21.1 / NeoForge 21.1 以上
+- FTB Quests 2101.1 以上、GuideME 21.1 のどちらか、または両方（どちらも任意）
 - モデル: 0.8B / 2B（既定）/ 8B から選択。2B で VRAM 約 1.9 GB
 - GPU なしでも動きますが、遅くなります
 
 ## 状態
 
-開発中です（Phase 0〜4 完了）。設計と計測結果は [docs/DESIGN.md](docs/DESIGN.md) と [docs/PHASE0.md](docs/PHASE0.md) にあります。
+開発中です（Phase 0〜5 完了）。設計と計測結果は [docs/DESIGN.md](docs/DESIGN.md) と [docs/PHASE0.md](docs/PHASE0.md) にあります。
 
 | フェーズ | 内容 | 状態 |
 |---|---|---|
@@ -36,7 +38,8 @@ FTB Quests のクエストを、ゲームの中でそのまま翻訳する Minec
 | 2 | NeoForge 1.21.1 版、G キー | 完了 |
 | 3 | 翻訳エンジンの自動ダウンロードと起動 | 完了 |
 | 4 | アイテム名の用語集、章ごとの翻訳、訳し直し、上書き訳、全言語対応 | 完了 |
-| 5 | パック作者向けの訳の書き出し、ほかのバージョンへの移植 | 未着手 |
+| 5 | GuideME のガイドブックの翻訳 | 完了 |
+| 6 | パック作者向けの訳の書き出し、ほかのバージョンへの移植 | 未着手 |
 
 ## ビルド
 

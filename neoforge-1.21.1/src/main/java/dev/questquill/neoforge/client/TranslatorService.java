@@ -132,7 +132,7 @@ public final class TranslatorService {
      * not loaded. Cheap when nothing changed.
      */
     @Nullable
-    public QuestTextTranslator translator(QuestTextHook.Langs langs) {
+    public QuestTextTranslator translator(Langs langs) {
         TranslationCache c = cache;
         if (c == null) {
             return null;
@@ -178,7 +178,7 @@ public final class TranslatorService {
      * Builds the name glossary for these languages if needed. Translations should wait for it:
      * the glossary is not part of the cache key, so a line translated without it stays that way.
      */
-    public CompletableFuture<GlossaryIndex> prepareGlossary(QuestTextHook.Langs langs) {
+    public CompletableFuture<GlossaryIndex> prepareGlossary(Langs langs) {
         return glossaries.prepare(glossarySpec(langs, keepNames(langs)));
     }
 
@@ -192,7 +192,7 @@ public final class TranslatorService {
     }
 
     /** Item names stay as written in the quest text ({@code translateItemNames} OFF, or AUTO resolving to OFF). */
-    static boolean keepNames(QuestTextHook.Langs langs) {
+    static boolean keepNames(Langs langs) {
         return switch (TranslateConfig.TRANSLATE_ITEM_NAMES.get()) {
             case ON -> false;
             case OFF -> true;
@@ -202,7 +202,7 @@ public final class TranslatorService {
         };
     }
 
-    private static GlossaryLoader.Spec glossarySpec(QuestTextHook.Langs langs, boolean keepNames) {
+    private static GlossaryLoader.Spec glossarySpec(Langs langs, boolean keepNames) {
         boolean keepModNames = !TranslateConfig.TRANSLATE_MOD_NAMES.get();
         return keepNames ? GlossaryLoader.Spec.identity(langs.sourceLocale(), keepModNames)
                 : new GlossaryLoader.Spec(langs.sourceLocale(), langs.targetLocale(), false, keepModNames);

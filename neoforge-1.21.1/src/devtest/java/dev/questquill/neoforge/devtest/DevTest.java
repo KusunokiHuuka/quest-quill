@@ -9,8 +9,10 @@ import dev.ftb.mods.ftbquests.quest.reward.Reward;
 import dev.ftb.mods.ftbquests.quest.task.Task;
 import dev.ftb.mods.ftbquests.quest.translation.TranslationKey;
 import dev.questquill.neoforge.client.DownloadConsentScreen;
+import dev.questquill.neoforge.client.Langs;
 import dev.questquill.neoforge.client.QuestTextHook;
 import dev.questquill.neoforge.client.TranslateController;
+import dev.questquill.neoforge.client.TranslateUi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
 import net.minecraft.client.gui.components.Button;
@@ -47,7 +49,9 @@ import java.util.Locale;
  * first quests with a description), {@code questquill.devtest.count} (default 3),
  * {@code questquill.devtest.label} (report/screenshot prefix),
  * {@code questquill.devtest.script}: {@code quests} (default, the G walk above) or {@code p4}
- * (override file, Ctrl+G, Shift+G on a small chapter, Shift+G again, Shift+G cancel on a big one).
+ * (override file, Ctrl+G, Shift+G on a small chapter, Shift+G again, Shift+G cancel on a big one),
+ * {@code config} (the settings screen) or {@code guide} (a GuideME guide: G, G back, Shift+G;
+ * {@code questquill.devtest.guide}, default the test guide {@code questquill:devtest}).
  */
 public final class DevTest {
     private static final Logger LOG = LogUtils.getLogger();
@@ -55,23 +59,26 @@ public final class DevTest {
     private static final int TIMEOUT_TICKS = 20 * 600;
 
     private final TranslateController controller;
-    private final String label = System.getProperty("questquill.devtest.label", "run");
+    final String label = System.getProperty("questquill.devtest.label", "run");
     private final String script = System.getProperty("questquill.devtest.script", "quests");
     private static final String OVERRIDE_TITLE = "【上書き】テスト用タイトル";
-    private final List<String> report = new ArrayList<>();
+    final List<String> report = new ArrayList<>();
     private List<Quest> quests;
     private int questIndex;
-    private int step;
-    private int wait;
-    private int waited;
+    int step;
+    int wait;
+    int waited;
     private boolean worldStarted;
 
-    private DevTest(TranslateController controller) {
+    private final TranslateUi ui;
+
+    private DevTest(TranslateUi ui, TranslateController controller) {
+        this.ui = ui;
         this.controller = controller;
     }
 
-    public static void install(TranslateController controller) {
-        DevTest t = new DevTest(controller);
+    public static void install(TranslateUi ui, Object questController) {
+        DevTest t = new DevTest(ui, (TranslateController) questController);
         NeoForge.EVENT_BUS.addListener(ClientTickEvent.Post.class, e -> t.tick());
         LOG.info("[devtest] installed");
     }
@@ -100,6 +107,12 @@ public final class DevTest {
             return;
         }
         try {
+            if (script.equals("guide")) {
+                if (mc.player != null) {
+                    GuideScript.run(this, mc);
+                }
+                return;
+            }
             run(mc);
         } catch (RuntimeException e) {
             LOG.error("[devtest] failed", e);
@@ -161,7 +174,7 @@ public final class DevTest {
                 if (waited == 40 || waited == 400) {
                     shot(mc, name + "-0b-progress-" + waited);
                 }
-                if (controller.busy() && waited++ < TIMEOUT_TICKS) {
+                if (ui.busy() && waited++ < TIMEOUT_TICKS) {
                     return;
                 }
                 if (waited >= TIMEOUT_TICKS) {
@@ -390,8 +403,8 @@ public final class DevTest {
     }
 
     /** True while translations are still running (and the timeout is not reached). */
-    private boolean awaitIdle() {
-        if (controller.busy() && waited++ < TIMEOUT_TICKS) {
+    boolean awaitIdle() {
+        if (ui.busy() && waited++ < TIMEOUT_TICKS) {
             return true;
         }
         if (waited >= TIMEOUT_TICKS) {
@@ -400,7 +413,7 @@ public final class DevTest {
         return false;
     }
 
-    private void check(String what, boolean ok) {
+    void check(String what, boolean ok) {
         report.add((ok ? "PASS " : "FAIL ") + what);
         LOG.info("[devtest] {} {}", ok ? "PASS" : "FAIL", what);
     }
@@ -408,7 +421,7 @@ public final class DevTest {
     /** Quests with a title of their own whose shown title differs from the source text, in any language. */
     private static int translatedCount(Chapter c) {
         ClientQuestFile file = ClientQuestFile.INSTANCE;
-        QuestTextHook.Langs langs = QuestTextHook.langs(file);
+        Langs langs = QuestTextHook.langs(file);
         var tables = QuestTextHook.tables(file.getTranslationManager());
         int n = 0;
         for (Quest q : c.getQuests()) {
@@ -423,7 +436,7 @@ public final class DevTest {
 
     private static int titledCount(Chapter c) {
         ClientQuestFile file = ClientQuestFile.INSTANCE;
-        QuestTextHook.Langs langs = QuestTextHook.langs(file);
+        Langs langs = QuestTextHook.langs(file);
         var tables = QuestTextHook.tables(file.getTranslationManager());
         return langs == null ? 0 : (int) c.getQuests().stream()
                 .filter(q -> QuestTextHook.sourceString(tables, langs, QuestTextHook.key(q, TranslationKey.TITLE))
@@ -496,14 +509,14 @@ public final class DevTest {
     }
 
     /** G with modifier bits ({@code GLFW_MOD_*}), the way GLFW reports a real key press. */
-    private static void press(Minecraft mc, int mods) {
+    static void press(Minecraft mc, int mods) {
         long window = mc.getWindow().getWindow();
         int scan = GLFW.glfwGetKeyScancode(GLFW.GLFW_KEY_G);
         mc.keyboardHandler.keyPress(window, GLFW.GLFW_KEY_G, scan, GLFW.GLFW_PRESS, mods);
         mc.keyboardHandler.keyPress(window, GLFW.GLFW_KEY_G, scan, GLFW.GLFW_RELEASE, mods);
     }
 
-    private static void shot(Minecraft mc, String name) {
+    static void shot(Minecraft mc, String name) {
         Screenshot.grab(mc.gameDirectory, name.toLowerCase(Locale.ROOT) + ".png", mc.getMainRenderTarget(),
                 msg -> LOG.info("[devtest] {}", msg.getString()));
     }
@@ -521,7 +534,7 @@ public final class DevTest {
                 new TitleScreen());
     }
 
-    private void finish(Minecraft mc) {
+    void finish(Minecraft mc) {
         Path out = mc.gameDirectory.toPath().resolve("devtest").resolve(label + "-report.txt");
         try {
             Files.createDirectories(out.getParent());

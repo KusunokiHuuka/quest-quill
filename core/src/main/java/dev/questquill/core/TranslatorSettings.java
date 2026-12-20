@@ -24,7 +24,7 @@ public record TranslatorSettings(String modelId, String sourceLang, String targe
                                  boolean translateModNames) {
 
     /** Bump when prompt construction or markup handling changes the output. */
-    public static final int PROMPT_VERSION = 3; // 2: names wrapped and restored (NameGuard); 3: coloured names found and guarded
+    public static final int PROMPT_VERSION = 4; // 2: names wrapped and restored (NameGuard); 3: coloured names found and guarded; 4: one-word enchantments/effects ("Power") only as a whole
 
     public TranslatorSettings {
         Objects.requireNonNull(modelId);

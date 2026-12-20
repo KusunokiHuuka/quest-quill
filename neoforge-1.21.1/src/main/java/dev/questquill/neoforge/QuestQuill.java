@@ -2,14 +2,18 @@ package dev.questquill.neoforge;
 
 import com.mojang.logging.LogUtils;
 import dev.questquill.core.SharedPaths;
-import dev.questquill.neoforge.client.QuestTextHook;
+import dev.questquill.neoforge.client.FtbQuestsSupport;
 import dev.questquill.neoforge.client.TranslateController;
+import dev.questquill.neoforge.client.TranslateUi;
 import dev.questquill.neoforge.client.TranslatorService;
+import dev.questquill.neoforge.client.guide.GuideSupport;
+import dev.questquill.neoforge.mixin.QuillMixinPlugin;
 import net.minecraft.client.Minecraft;
 import net.minecraft.server.packs.resources.ResourceManagerReloadListener;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.IEventBus;
 import net.neoforged.fml.ModContainer;
+import net.neoforged.fml.ModList;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.fml.event.config.ModConfigEvent;
@@ -27,8 +31,13 @@ import net.neoforged.neoforge.event.GameShuttingDownEvent;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
-/** Client-only mod (formerly FTB Quest Translate, mod id {@code ftbqtranslate}): translates FTB Quests text in the quest book with a local PLaMo 3 Translate. */
+/**
+ * Client-only mod (formerly FTB Quest Translate, mod id {@code ftbqtranslate}): translates FTB Quests
+ * quest books and GuideME guides with a local PLaMo 3 Translate. Both book mods are optional.
+ */
 @Mod(value = QuestQuill.MOD_ID, dist = Dist.CLIENT)
 public final class QuestQuill {
     public static final String MOD_ID = "questquill";
@@ -39,38 +48,51 @@ public final class QuestQuill {
         container.registerExtensionPoint(IConfigScreenFactory.class, QuillConfigScreen::create);
 
         TranslatorService service = TranslatorService.createDefault(FMLPaths.GAMEDIR.get());
-        QuestTextHook.init(service);
-        TranslateController controller = new TranslateController(service);
+        TranslateUi ui = new TranslateUi(service);
+        List<Runnable> onConfigChanged = new ArrayList<>();
 
         modBus.addListener(RegisterKeyMappingsEvent.class, e -> {
-            e.register(TranslateController.TRANSLATE_KEY);
-            e.register(TranslateController.CHAPTER_KEY);
-            e.register(TranslateController.RETRANSLATE_KEY);
+            e.register(TranslateUi.TRANSLATE_KEY);
+            e.register(TranslateUi.BATCH_KEY);
+            e.register(TranslateUi.RETRANSLATE_KEY);
         });
         // resource packs or the game language changed: the name glossary is built again on next use
         modBus.addListener(RegisterClientReloadListenersEvent.class, e -> e.registerReloadListener(
                 (ResourceManagerReloadListener) rm -> service.onResourcesReloaded()));
         modBus.addListener(ModConfigEvent.Reloading.class, e -> {
             if (e.getConfig().getSpec() == TranslateConfig.SPEC) {
-                Minecraft.getInstance().execute(controller::onConfigChanged);
+                Minecraft.getInstance().execute(() -> {
+                    ui.resetProgress();
+                    onConfigChanged.forEach(Runnable::run);
+                });
             }
         });
 
         IEventBus bus = NeoForge.EVENT_BUS;
-        bus.addListener(ScreenEvent.KeyPressed.Pre.class, controller::onKeyPressed);
-        bus.addListener(ScreenEvent.Opening.class, controller::onScreenOpening);
-        bus.addListener(ScreenEvent.Render.Post.class, controller::onScreenRender);
-        bus.addListener(ClientTickEvent.Post.class, controller::onClientTick);
-        bus.addListener(ClientPlayerNetworkEvent.LoggingIn.class, controller::onLoggingIn);
-        bus.addListener(ClientPlayerNetworkEvent.LoggingOut.class, controller::onLoggingOut);
+        bus.addListener(ScreenEvent.Render.Post.class, ui::onScreenRender);
+        bus.addListener(ClientTickEvent.Post.class, e -> ui.onTick());
+        bus.addListener(ClientPlayerNetworkEvent.LoggingOut.class, e -> ui.resetProgress());
         bus.addListener(GameShuttingDownEvent.class, e -> service.close());
+
+        // Each book mod is optional: its glue (and its classes) only when it is loaded.
+        Object questController = null;
+        if (ModList.get().isLoaded("ftbquests")) {
+            TranslateController controller = FtbQuestsSupport.init(ui);
+            onConfigChanged.add(controller::onConfigChanged);
+            questController = controller;
+        }
+        if (ModList.get().isLoaded("guideme") && QuillMixinPlugin.guideSupported()) {
+            onConfigChanged.add(GuideSupport.init(ui));
+        }
 
         // Development only: scripted in-game check (src/devtest, not in the release jar).
         if (Boolean.getBoolean("questquill.devtest")) {
             try {
-                Class.forName("dev.questquill.neoforge.devtest.DevTest")
-                        .getMethod("install", TranslateController.class)
-                        .invoke(null, controller);
+                // DevTest drives the quest book; without FTB Quests only the startup is checked
+                Class.forName(questController != null ? "dev.questquill.neoforge.devtest.DevTest"
+                                : "dev.questquill.neoforge.devtest.BareCheck")
+                        .getMethod("install", TranslateUi.class, Object.class)
+                        .invoke(null, ui, questController);
             } catch (ReflectiveOperationException e) {
                 throw new IllegalStateException("devtest requested but not on the classpath", e);
             }
