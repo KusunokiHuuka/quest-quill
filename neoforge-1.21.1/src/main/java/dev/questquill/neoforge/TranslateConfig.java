@@ -1,0 +1,150 @@
+package dev.questquill.neoforge;
+
+import dev.questquill.core.runtime.Accelerator;
+import dev.questquill.core.runtime.ModelCatalog;
+import net.neoforged.neoforge.common.ModConfigSpec;
+
+import java.util.List;
+import java.util.Locale;
+
+/** Client config: {@code config/questquill-client.toml}. */
+public final class TranslateConfig {
+
+    public enum ServerApi {
+        /** llama-server's {@code /completion} with the raw PFML3 prompt. */
+        LLAMA_SERVER,
+        /** {@code /v1/chat/completions} (LM Studio, llama-server {@code --jinja}, ...). */
+        OPENAI
+    }
+
+    public enum Mode {
+        MANAGED,
+        EXTERNAL
+    }
+
+    public enum Form {
+        POLITE,
+        PLAIN
+    }
+
+
+    private static final List<String> MODEL_SIZES = ModelCatalog.SIZES;
+
+    public static final ModConfigSpec SPEC;
+
+    public static final ModConfigSpec.BooleanValue ENABLED;
+    public static final ModConfigSpec.ConfigValue<String> TARGET_LANGUAGE;
+    public static final ModConfigSpec.BooleanValue AUTO_SHOW_CACHED;
+    public static final ModConfigSpec.EnumValue<Form> FORM;
+    public static final ModConfigSpec.BooleanValue TRANSLATE_ITEM_NAMES;
+    public static final ModConfigSpec.EnumValue<Mode> MODE;
+    public static final ModConfigSpec.ConfigValue<String> MODEL;
+    public static final ModConfigSpec.EnumValue<Accelerator> ACCELERATOR;
+    public static final ModConfigSpec.IntValue GPU_LAYERS;
+    public static final ModConfigSpec.IntValue IDLE_MINUTES;
+    public static final ModConfigSpec.EnumValue<ServerApi> SERVER_API;
+    public static final ModConfigSpec.ConfigValue<String> SERVER_URL;
+    public static final ModConfigSpec.ConfigValue<String> SERVER_MODEL;
+    public static final ModConfigSpec.IntValue MAX_CONCURRENT;
+
+    static {
+        ModConfigSpec.Builder b = new ModConfigSpec.Builder();
+
+        b.push("translation");
+        ENABLED = b.comment("Show translations in the quest book. Off: the mod does nothing.")
+                .translation("questquill.configuration.enabled")
+                .define("enabled", true);
+        TARGET_LANGUAGE = b.comment(
+                        "Language to translate quests into.",
+                        "\"auto\" = the game language. Or a Minecraft locale such as \"ja_jp\", \"ko_kr\", \"fr_fr\":",
+                        "play in one language (its item names) while reading quest text in another.",
+                        "Any of PLaMo 3 Translate's 53 languages: ar az be bg bn ca ceb de en es et eu fa fr gu he hi",
+                        "hr hu hy id it ja jv ka kk km ko lt lv ml mr ms my ne nl pa pl ru si sk sl sr sw ta te th",
+                        "tl ur uz vi zh (zh_cn, zh_tw). Others (pt, tr, uk, sv, cs, ...) are not supported by the model.")
+                .translation("questquill.configuration.targetLanguage")
+                .define("targetLanguage", "auto", TranslateConfig::isLocaleSetting);
+        AUTO_SHOW_CACHED = b.comment(
+                        "true: text that was translated before is shown translated right away;",
+                        "      G translates what is missing, or switches the open quest back to the original.",
+                        "false: every quest shows the original until G is pressed on it.")
+                .translation("questquill.configuration.autoShowCached")
+                .define("autoShowCached", true);
+        FORM = b.comment("Japanese only: POLITE (desu/masu) or PLAIN.")
+                .translation("questquill.configuration.form")
+                .defineEnum("form", Form.POLITE);
+        TRANSLATE_ITEM_NAMES = b.comment(
+                        "Item, block and other names in translated text.",
+                        "true: the translation language's official names, from the mods' own language files",
+                        "      (Furnace -> かまど).",
+                        "false: names stay exactly as in the quest text (Furnace), e.g. to match JEI while",
+                        "       the game runs in English.",
+                        "Either way the name is put in after translation, so the model cannot mistranslate it.")
+                .translation("questquill.configuration.translateItemNames")
+                .define("translateItemNames", true);
+        b.pop();
+
+        b.push("engine");
+        MODE = b.comment(
+                        "MANAGED: the mod downloads llama.cpp and the model (once, after asking) and runs",
+                        "         llama-server itself while you translate.",
+                        "EXTERNAL: use a server you run yourself (see the [external] section).")
+                .translation("questquill.configuration.mode")
+                .defineEnum("mode", Mode.MANAGED);
+        MODEL = b.comment(
+                        "PLaMo 3 Translate size: 0.8b (0.6 GB, fastest), 2b (1.8 GB, default), 8b (5.3 GB, best).",
+                        "Part of the cache key, so translations made with one size are not shown for another.")
+                .translation("questquill.configuration.model")
+                // not defineInList: its validator throws on a missing value (List.of().contains(null))
+                .define("model", "2b", o -> o instanceof String s && MODEL_SIZES.contains(s));
+        ACCELERATOR = b.comment(
+                        "MANAGED only. AUTO: Vulkan (any GPU) on Windows/Linux, Metal on macOS.",
+                        "CUDA: NVIDIA only, ~800 MB more to download, faster. CPU: no GPU (slow).")
+                .translation("questquill.configuration.accelerator")
+                .defineEnum("accelerator", Accelerator.AUTO);
+        GPU_LAYERS = b.comment("MANAGED only. Model layers on the GPU (-ngl). Lower it if VRAM runs out; 0 = CPU only.")
+                .translation("questquill.configuration.gpuLayers")
+                .defineInRange("gpuLayers", 99, 0, 999);
+        IDLE_MINUTES = b.comment("MANAGED only. Stop the server (and free its VRAM) after this many minutes without translating.")
+                .translation("questquill.configuration.idleMinutes")
+                .defineInRange("idleMinutes", 5, 1, 120);
+        MAX_CONCURRENT = b.comment("Requests sent at once (llama-server --parallel).")
+                .translation("questquill.configuration.maxConcurrent")
+                .defineInRange("maxConcurrent", 2, 1, 8);
+        b.pop();
+
+        b.push("external");
+        SERVER_API = b.comment(
+                        "EXTERNAL only. LLAMA_SERVER: llama-server (/completion).",
+                        "OPENAI: an OpenAI-compatible server (/v1/chat/completions), e.g. LM Studio.")
+                .translation("questquill.configuration.serverApi")
+                .defineEnum("serverApi", ServerApi.LLAMA_SERVER);
+        SERVER_URL = b.comment("EXTERNAL only. Server address. Start llama-server with the PLaMo 3 Translate GGUF, e.g.",
+                        "  llama-server -m plamo-3-translate-2b-Q4_K_M.gguf -c 2048 --parallel 2 -ngl 99 --port 8080")
+                .translation("questquill.configuration.serverUrl")
+                .define("serverUrl", "http://127.0.0.1:8080");
+        SERVER_MODEL = b.comment("OPENAI only: the model name to send (as the server lists it).")
+                .translation("questquill.configuration.serverModel")
+                .define("serverModel", "");
+        b.pop();
+
+        SPEC = b.build();
+    }
+
+    private TranslateConfig() {
+    }
+
+    static boolean isLocaleSetting(Object o) {
+        return o instanceof String s && (s.equalsIgnoreCase("auto") || s.matches("[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?"));
+    }
+
+    /** {@code null} for "auto", else the lower-case locale. */
+    public static String explicitTargetLocale() {
+        String s = TARGET_LANGUAGE.get().strip().toLowerCase(Locale.ROOT);
+        return s.equals("auto") || s.isEmpty() ? null : s;
+    }
+
+    /** The cache-key model id, matching the GGUF file name. */
+    public static String modelId() {
+        return ModelCatalog.modelId(MODEL.get());
+    }
+}

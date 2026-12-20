@@ -22,6 +22,6 @@ tasks.withType(JavaCompile).configureEach {
 }
 
 application {
-    mainClass = 'dev.ftbqtranslate.bench.Phase0'
+    mainClass = 'dev.questquill.bench.Phase0'
     applicationDefaultJvmArgs = ['-Dfile.encoding=UTF-8', '-Dstdout.encoding=UTF-8']
 }

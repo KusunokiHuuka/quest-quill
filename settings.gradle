@@ -5,7 +5,7 @@ pluginManagement {
     }
 }
 
-rootProject.name = 'ftb-quest-translate'
+rootProject.name = 'quest-quill'
 
 // core: Minecraft-independent translation engine (shared by every MC version port)
 include 'core'

@@ -1,8 +1,13 @@
-# FTB Quest Translate: design
+# Quest Quill: design
 
 Translates FTB Quests text inside the game into any of the 53 languages PLaMo 3 Translate
 supports, using it locally. Nothing is sent to an external service. Japanese is the language it
 was first built and measured for; nothing in the pipeline is specific to it (see "Languages").
+
+Formerly "FTB Quest Translate" (mod id `ftbqtranslate`). On first start the renamed mod moves the
+old shared folder (`%LOCALAPPDATA%\ftbqtranslate`, with the downloaded models), the old config
+file (`ftbqtranslate-client.toml`) and `config/ftbqtranslate/` to their new names. When the shared
+folder cannot be moved (an old game still running from it), it is used where it is.
 
 ## Principles
 
@@ -21,7 +26,7 @@ core/             Minecraft-independent Java 21 (unit tested). Shared by every p
   engine/         HTTP backends (llama-server, OpenAI-compatible chat)
   runtime/        Phase 3: pinned downloads, install, llama-server process, managed backend
   cache/          JSONL translation cache
-  glossary/       mod item/block names (en -> ja, or en -> en with itemNames=game) matched per line
+  glossary/       mod item/block names (en -> ja, or en -> en with translateItemNames=false) matched per line
   schedule/       priority queue with bounded concurrency
   LineTranslator, QuestTextTranslator
 neoforge-1.21.1/  Phase 2: mixin, keys, screen refresh, config. One such module per MC version.
@@ -78,7 +83,7 @@ string serves `/completion` (llama-server) and `/v1/chat/completions` (LM Studio
 
 **Cache.** Key = SHA-256 of (prompt version, model, languages, form, tag syntax) + the exact
 source line. Not keyed by quest id, so pack updates re-translate only changed lines. Stored as
-append-only JSONL in a shared folder (`%LOCALAPPDATA%\ftbqtranslate\cache\`), last write wins,
+append-only JSONL in a shared folder (`%LOCALAPPDATA%\questquill\cache\`), last write wins,
 compacted when it grows 1.5x past its entries. A lock file serializes writers across game
 instances; a torn last line from a crash is skipped and never swallows the next append. The
 glossary is not in the key; a forced re-translation (`Ctrl+G`) overwrites an entry.
@@ -205,7 +210,7 @@ Each quest object has a display state, kept in memory per game session:
   3/12", notices ("open a quest first", "edit mode"), errors ("cannot reach the server at …",
   10 s). On the first failure of a quest the rest of its queued lines are cancelled.
 - G on a quest the server could not translate retries the missing lines.
-- Overrides (Phase 4): `config/ftbqtranslate/overrides/<locale>.snbt`, in FTB Quests' own lang
+- Overrides (Phase 4): `config/questquill/overrides/<locale>.snbt`, in FTB Quests' own lang
   format, so entries can be copied from `config/ftbquests/quests/lang/en_us.snbt` and translated.
   A `README.txt` in that folder explains it. Precedence per field: **override > the pack's own
   translation > machine translation**; `ORIGINAL` still shows the source. An overridden field
@@ -220,7 +225,7 @@ text in Japanese. Two settings:
 | setting | values | default |
 |---|---|---|
 | `targetLanguage` | `auto` (= game language) or a Minecraft locale such as `ja_jp` | `auto` |
-| `itemNames` | `GAME` (names as the game shows them) or `TRANSLATED` (names in the target language) | `GAME` |
+| `translateItemNames` | `true` (official names in the target language) or `false` (names as in the quest text) | `true` |
 
 **`targetLanguage` (Phase 2).**
 - `auto`: translate into the game language; nothing to do when the game language is the quest
@@ -238,28 +243,30 @@ text in Japanese. Two settings:
   quest, so it must not happen when the book is first opened.
 - Overlay and messages stay in the game language.
 
-**`itemNames` (Phase 4: done).** The glossary maps each name to how the player sees it in game:
-- `GAME` with the game in the quest's source language (English) and another target: identity
-  entries (`Fusion Reactor` → `Fusion Reactor`) from the source-language files alone
-  (`GlossaryIndex.buildIdentity`: untranslated and ASCII names allowed), so the Japanese text keeps
-  the English names the player sees in JEI.
-- `GAME` with the game in the target language, or `TRANSLATED`: `en_us` → target-locale names.
-- Keeping names changes the output, so `TranslatorSettings.keepNames` appends `|keepNames` to the
-  cache fingerprint. Appended only when on, so no `PROMPT_VERSION` bump and existing caches stay
-  valid.
-- Measured before shipping (bench `--keep-names`, Continuum 2, the Phase 0 sample: 103 lines
-  naming 149 English mod/vanilla names; "kept" = the name appears verbatim in the output):
-
-  | model | ja names (`TRANSLATED`) | identity (`GAME`) |
-  |---|---|---|
-  | 0.8B | 5.4% kept | 85.2% kept |
-  | 2B | 1.3% kept | **90.6% kept** |
-  | 8B | — | 89.3% kept |
-
-  Tags were unaffected (all 199 lines first try). The misses are mostly lower-case generic
-  mentions ("tin, copper and silver cable", "item pipe settings"), where a Japanese word reads
-  fine, plus a few loose matches ("the end stone" → `The End`). So names are not protected as
-  atoms.
+**`translateItemNames` (Phase 4: done).** On/off:
+- `true` (default): names become the target language's official names from the mods' own
+  language files (`en_us` → target-locale glossary): `Furnace` → かまど.
+- `false`: names stay exactly as written in the quest text (identity glossary,
+  `GlossaryIndex.buildIdentity`, from the source-language files alone, untranslated and ASCII
+  names allowed), e.g. English names matching JEI while the game runs in English.
+- Either way the name is **put in by the mod, not by the model** (`markup/NameGuard`): every
+  capitalised mention of a glossary name is wrapped in one more numbered tag
+  (`<4>Bronze Furnace</4>`), so the model still sees the name, and whatever it writes inside is
+  replaced by the official name or the original text. Strict on the first try (every name tag
+  back), lenient on the retry; if that fails, once more without name tags but with the line's own
+  styling, and only then the stripped fallback. Lower-case mentions ("smelt it in a furnace") are
+  ordinary words left to the model. Mod names (`Industrial Foregoing`) are not item names and are
+  not protected.
+- Why: the glossary alone is only a hint. Measured on the Phase 0 sample (103 lines naming 149
+  English names, counting lower-case mentions too), 2B kept 90.6% with the hint (0.8B 85.2%, 8B
+  89.3%), and the misses included real names (`Replica Ingots`); the player saw "Furnace" as 炉.
+  With `NameGuard` every protected (capitalised) name comes out exactly; the remaining misses are
+  lower-case generic mentions and one loose match (`the end stone` → `The End`). All 199 lines
+  still came through on the first try with their styling (2B and 0.8B).
+- `keepNames` is in the cache fingerprint (`|keepNames`), and `PROMPT_VERSION` is 2 since
+  `NameGuard`, so translations made before it are not shown.
+- Known loose match: a capitalised verb that is also a block name ("&3Water the vicinity&r")
+  is protected as the name.
 
 ## Inference server (Phase 3: done)
 
@@ -307,7 +314,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
   starting, servers whose game process is gone are stopped, but only after `ProcessHandle`
   confirms the pid is still a `llama-server` (pids get reused). Several game instances can each
   run their own server.
-- Server output: `<game dir>/logs/ftbqtranslate-llama-server.log` (per instance).
+- Server output: `<game dir>/logs/questquill-llama-server.log` (per instance).
 - Verified in game (`runDevtest`, label `managed`): consent screen → 30 MB runtime download → 2B
   model adopted by hashing → start → translations, ~8 s from `G` to the first text on an RTX
   4070 Ti SUPER; second launch starts without any prompt. `ManagedServerIT`: idle stop after 4 s,
@@ -317,20 +324,20 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
 
 0. **done** ([PHASE0.md](PHASE0.md), `bench/`). Open: VRAM next to a running game (needs the
    player).
-1. **core** — done. `gradlew :core:test` (134 tests, plus opt-in corpus and real-server tests). With
+1. **core** — done. `gradlew :core:test` (145 tests, plus opt-in corpus and real-server tests). With
    `-Pftbq.lang=<en_us.snbt>` it also round-trips a whole modpack (Continuum 2: 4,596 lines, all
    rendering identically; 4,268 of 4,270 legacy lines byte-identical). Checked end to end against
    PLaMo 3 2B on the whole pack in Phase 0: 4,281 of 4,282 lines translated with tags intact.
 2. **Minecraft side** — done. External server (llama-server or OpenAI-compatible, URL in
-   `config/ftbqtranslate-client.toml`), `G` for one quest, `targetLanguage`, `autoShowCached`,
+   `config/questquill-client.toml`), `G` for one quest, `targetLanguage`, `autoShowCached`,
    NeoForge's generic config screen. Checked in game with `gradlew :neoforge-1.21.1:runDevtest`
    (see "In-game check" below) against PLaMo 3 2B: English game + `ja_jp` target, Japanese game,
    a partial official `ja_jp`, `autoShowCached` off, and a stopped server.
 3. **Managed server** — done. Pinned llama.cpp + model download with consent, resume and SHA-256
    checks, start on first `G`, warm-up, idle stop, crash cleanup, progress overlay.
 4. **Glossary, chapters, overrides** — done. Name glossary from the loaded language files
-   (`itemNames`, measured above), `Shift+G` (chapter, cancellable), `Ctrl+G` (re-translate),
-   `config/ftbqtranslate/overrides/<locale>.snbt`; the config screen is NeoForge's generic one.
+   (`translateItemNames`, names restored by `NameGuard`), `Shift+G` (chapter, cancellable), `Ctrl+G` (re-translate),
+   `config/questquill/overrides/<locale>.snbt`; the config screen is NeoForge's generic one.
    Checked in game (`-Pdevtest.script=p4`): override shown, `Ctrl+G` re-sends, `Shift+G` on a
    7-quest chapter translated all 7, again sent nothing, `Shift+G` twice on a 145-quest chapter
    stopped it (12/145 done); English game + `ja_jp` target kept "Fusion Reactor", "Plasma
@@ -339,7 +346,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
 
 ## In-game check (development)
 
-`gradlew :neoforge-1.21.1:runDevtest` starts a dev client with `-Dftbqtranslate.devtest=true`
+`gradlew :neoforge-1.21.1:runDevtest` starts a dev client with `-Dquestquill.devtest=true`
 (`src/devtest`, not in the release jar). It creates a flat creative world, and for each test quest
 opens it, takes a screenshot, presses `G` through the real keyboard handler, waits for the
 translation, screenshots again, presses `G` again, and writes what the book shows to
@@ -348,7 +355,7 @@ translation, screenshots again, presses `G` again, and writes what the book show
 - Quest data: copy a pack's `config/ftbquests/quests` to `neoforge-1.21.1/run/devtest/config/ftbquests/`.
   Tasks that need the pack's other mods can crash the dev server (fluid tasks did); strip them
   from the copy.
-- `options.txt` (`lang:`), `config/ftbqtranslate-client.toml` in `run/devtest` select the case.
+- `options.txt` (`lang:`), `config/questquill-client.toml` in `run/devtest` select the case.
 - Properties: `-Pdevtest.quests=<hex ids>`, `-Pdevtest.count=3`, `-Pdevtest.label=<name>`,
   `-Pdevtest.script=quests|p4` (`p4`: writes an override for the first quest, then `Ctrl+G`,
   `Shift+G` on the smallest chapter, again, and `Shift+G` start/stop on the biggest; PASS/FAIL
