@@ -26,7 +26,7 @@ core/             Minecraft-independent Java 21 (unit tested). Shared by every p
   engine/         HTTP backends (llama-server, OpenAI-compatible chat)
   runtime/        Phase 3: pinned downloads, install, llama-server process, managed backend
   cache/          JSONL translation cache
-  glossary/       mod item/block names (en -> ja, or en -> en with translateItemNames=false) matched per line
+  glossary/       mod item/block names (en -> ja, or en -> en with translateItemNames OFF) matched per line
   schedule/       priority queue with bounded concurrency
   LineTranslator, QuestTextTranslator
 neoforge-1.21.1/  Phase 2: mixin, keys, screen refresh, config. One such module per MC version.
@@ -225,7 +225,7 @@ text in Japanese. Two settings:
 | setting | values | default |
 |---|---|---|
 | `targetLanguage` | `auto` (= game language) or a Minecraft locale such as `ja_jp` | `auto` |
-| `translateItemNames` | `true` (official names in the target language) or `false` (names as in the quest text) | `true` |
+| `translateItemNames` | `ON` (official names in the target language), `OFF` (names as in the quest text) or `AUTO` | `AUTO` |
 
 **`targetLanguage` (Phase 2).**
 - `auto`: translate into the game language; nothing to do when the game language is the quest
@@ -243,10 +243,12 @@ text in Japanese. Two settings:
   quest, so it must not happen when the book is first opened.
 - Overlay and messages stay in the game language.
 
-**`translateItemNames` (Phase 4: done).** On/off:
-- `true` (default): names become the target language's official names from the mods' own
+**`translateItemNames` (Phase 4: done).** On/off/auto:
+- `AUTO` (default): `OFF` while the game language is the quest source language (the game, JEI and
+  tooltips show those names, so the quest's own names match them), else `ON`.
+- `ON`: names become the target language's official names from the mods' own
   language files (`en_us` → target-locale glossary): `Furnace` → かまど.
-- `false`: names stay exactly as written in the quest text (identity glossary,
+- `OFF`: names stay exactly as written in the quest text (identity glossary,
   `GlossaryIndex.buildIdentity`, from the source-language files alone, untranslated and ASCII
   names allowed), e.g. English names matching JEI while the game runs in English.
 - Either way the name is **put in by the mod, not by the model** (`markup/NameGuard`): every
@@ -255,16 +257,29 @@ text in Japanese. Two settings:
   replaced by the official name or the original text. Strict on the first try (every name tag
   back), lenient on the retry; if that fails, once more without name tags but with the line's own
   styling, and only then the stripped fallback. Lower-case mentions ("smelt it in a furnace") are
-  ordinary words left to the model. Mod names (`Industrial Foregoing`) are not item names and are
-  not protected.
+  ordinary words left to the model.
+- Mod names (`Modern Industrialization`, from the loaded mods' display names) are kept as they
+  are in both modes: they have no official translation (2B wrote 現代の工業化 and 近代工業化).
+- Coloured names. Quests usually colour item names (`The &aFurnace&r is ...`). A coloured run that
+  is exactly a glossary name (`GlossaryIndex.whole`) is always a name, even where the word rules
+  would not trust it; a sentence-initial `The`/`A`/`Your` no longer counts as part of a longer
+  name. Such a run's own tag is the name tag: nothing is nested in it, since the model tends to
+  drop an inner tag there (and then wrote 炉); spaces or punctuation around the name inside the
+  run (`&3Distillery:&r`) stay. A line in one colour counts as one run. With `false`, a coloured
+  run of two or more capitalised words is kept even when no mod file names it
+  (`&aCreosote Coated Charcoal Block&r`, `Storage Bus`), if its last word ends some known name
+  (`Block`, `Bus`): emphasis such as `&cRead This First&r` is translated. Every found name is
+  guarded; the prompt lists at most `glossaryLimit` of them. Measured on 46 Continuum quests with coloured names (2B): `The &aFurnace&r` →
+  `&aかまど&r` (was `&a炉&r`); with `false` 146 of 159 coloured capitalised runs stay verbatim
+  (was 120; the rest are single concept words such as `Metallurgy`), all lines first try.
 - Why: the glossary alone is only a hint. Measured on the Phase 0 sample (103 lines naming 149
   English names, counting lower-case mentions too), 2B kept 90.6% with the hint (0.8B 85.2%, 8B
   89.3%), and the misses included real names (`Replica Ingots`); the player saw "Furnace" as 炉.
   With `NameGuard` every protected (capitalised) name comes out exactly; the remaining misses are
   lower-case generic mentions and one loose match (`the end stone` → `The End`). All 199 lines
   still came through on the first try with their styling (2B and 0.8B).
-- `keepNames` is in the cache fingerprint (`|keepNames`), and `PROMPT_VERSION` is 2 since
-  `NameGuard`, so translations made before it are not shown.
+- `keepNames` is in the cache fingerprint (`|keepNames`), and `PROMPT_VERSION` is 3 (2: `NameGuard`,
+  3: coloured names), so translations made before are not shown.
 - Known loose match: a capitalised verb that is also a block name ("&3Water the vicinity&r")
   is protected as the name.
 
@@ -324,7 +339,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
 
 0. **done** ([PHASE0.md](PHASE0.md), `bench/`). Open: VRAM next to a running game (needs the
    player).
-1. **core** — done. `gradlew :core:test` (145 tests, plus opt-in corpus and real-server tests). With
+1. **core** — done. `gradlew :core:test` (152 tests, plus opt-in corpus and real-server tests). With
    `-Pftbq.lang=<en_us.snbt>` it also round-trips a whole modpack (Continuum 2: 4,596 lines, all
    rendering identically; 4,268 of 4,270 legacy lines byte-identical). Checked end to end against
    PLaMo 3 2B on the whole pack in Phase 0: 4,281 of 4,282 lines translated with tags intact.
@@ -337,7 +352,11 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
    checks, start on first `G`, warm-up, idle stop, crash cleanup, progress overlay.
 4. **Glossary, chapters, overrides** — done. Name glossary from the loaded language files
    (`translateItemNames`, names restored by `NameGuard`), `Shift+G` (chapter, cancellable), `Ctrl+G` (re-translate),
-   `config/questquill/overrides/<locale>.snbt`; the config screen is NeoForge's generic one.
+   `config/questquill/overrides/<locale>.snbt`. Config screen (`QuillConfigScreen`, NeoForge's
+   with choices where a value has a fixed set): the target language is a list of the game's
+   languages PLaMo supports, by name (`LanguagePickScreen`, "same as the game" first); model size,
+   GPU use (all / some layers / CPU only) and every enum are buttons with readable names; the
+   file keeps the same values (`ja_jp`, `2b`, `99`). Checked with `-Pdevtest.script=config`.
    Checked in game (`-Pdevtest.script=p4`): override shown, `Ctrl+G` re-sends, `Shift+G` on a
    7-quest chapter translated all 7, again sent nothing, `Shift+G` twice on a 145-quest chapter
    stopped it (12/145 done); English game + `ja_jp` target kept "Fusion Reactor", "Plasma

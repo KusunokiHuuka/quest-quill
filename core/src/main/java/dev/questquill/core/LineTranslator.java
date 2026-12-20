@@ -16,6 +16,7 @@ import dev.questquill.core.prompt.PfmlPrompt;
 import dev.questquill.core.schedule.TranslationScheduler;
 import dev.questquill.core.schedule.TranslationScheduler.Priority;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -152,10 +153,70 @@ public final class LineTranslator {
                 .orElse(null);
     }
 
+    /**
+     * Names in the line: the glossary's matches, plus every coloured run that is exactly a name
+     * ("The &aFurnace&r is ..."), which the word rules alone could miss. When names are kept, a
+     * coloured run of two or more capitalised words ending like item names do
+     * ("&aCreosote Coated Charcoal Block&r", not "&cRead This First&r") is kept as well, in the
+     * glossary or not: the quest's author marked it as a name. All of them are guarded; the
+     * prompt's glossary lists at most {@code glossaryLimit} of them.
+     */
+    private List<GlossaryEntry> terms(MarkedLine marked) {
+        if (settings.glossaryLimit() <= 0) {
+            return List.of();
+        }
+        GlossaryIndex index = glossary.get();
+        List<GlossaryEntry> terms = new ArrayList<>(index.match(marked.plainText(), settings.glossaryLimit()));
+        for (String run : marked.styledTexts()) {
+            Optional<GlossaryEntry> e = index.whole(run);
+            String name = trimPunctuation(run);
+            if (e.isEmpty() && settings.keepNames() && looksLikeName(name, index)) {
+                e = Optional.of(new GlossaryEntry(name, name));
+            }
+            e.filter(x -> terms.stream().noneMatch(t -> t.source().equalsIgnoreCase(x.source())))
+                    .ifPresent(terms::add);
+        }
+        return terms;
+    }
+
+    /**
+     * Two or more words, each a capital letter or digit followed by letters, digits, ' or -
+     * ("Storage Bus", "MK2 Casing"), the last one a word item names end with ({@code index}).
+     */
+    static boolean looksLikeName(String name, GlossaryIndex index) {
+        String[] words = name.split("\\s+");
+        if (words.length < 2) {
+            return false;
+        }
+        for (String w : words) {
+            if (w.isEmpty() || !(Character.isUpperCase(w.charAt(0)) || Character.isDigit(w.charAt(0)))) {
+                return false;
+            }
+            for (int i = 1; i < w.length(); i++) {
+                char c = w.charAt(i);
+                if (!Character.isLetterOrDigit(c) && c != '\'' && c != '-') {
+                    return false; // "50%", "Here!", "A.B"
+                }
+            }
+        }
+        return index.endsAName(words[words.length - 1]);
+    }
+
+    /** Without spaces and punctuation around it ("Storage Bus." -> "Storage Bus"). */
+    static String trimPunctuation(String s) {
+        int a = 0;
+        int b = s.length();
+        while (a < b && !Character.isLetterOrDigit(s.charAt(a))) {
+            a++;
+        }
+        while (b > a && !Character.isLetterOrDigit(s.charAt(b - 1))) {
+            b--;
+        }
+        return s.substring(a, b);
+    }
+
     private CompletableFuture<Result> run(MarkedLine marked, String line, String context, Priority priority, Object group) {
-        List<GlossaryEntry> terms = settings.glossaryLimit() > 0
-                ? glossary.get().match(marked.plainText(), settings.glossaryLimit())
-                : List.of();
+        List<GlossaryEntry> terms = terms(marked);
         String sourceLang = promptSourceLang(marked.plainText());
         // names in their own tags, restored exactly afterwards (kept, or the official target name)
         NameGuard names = NameGuard.wrap(marked.source(), terms, settings.keepNames(), settings.tagSyntax(),
@@ -174,13 +235,14 @@ public final class LineTranslator {
                         if (ok2.isPresent()) {
                             return done(ok2.get(), Outcome.TRANSLATED);
                         }
-                        if (names.count() == 0) {
+                        if (!names.addsTags()) {
                             return stripped(marked, line, sourceLang, context, terms, priority, group);
                         }
-                        // the name tags may be what got in the way: once more without them, styling kept
+                        // the added name tags may be what got in the way: once more without them,
+                        // styling kept (names that fill a whole styled run are still put back)
                         String plain = prompt(marked.source(), sourceLang, context, terms);
                         return call(plain, len, 0, priority, group).thenCompose(out3 -> {
-                            Optional<String> ok3 = rebuild(marked, out3, false);
+                            Optional<String> ok3 = names.restore(out3, false).flatMap(o -> rebuild(marked, o, false));
                             return ok3.isPresent()
                                     ? done(ok3.get(), Outcome.TRANSLATED)
                                     : stripped(marked, line, sourceLang, context, terms, priority, group);
@@ -203,7 +265,8 @@ public final class LineTranslator {
     }
 
     private String prompt(String input, String sourceLang, String context, List<GlossaryEntry> terms) {
-        return PfmlPrompt.build(input, sourceLang, settings.targetLang(), settings.form(), context, terms);
+        List<GlossaryEntry> listed = terms.size() > settings.glossaryLimit() ? terms.subList(0, settings.glossaryLimit()) : terms;
+        return PfmlPrompt.build(input, sourceLang, settings.targetLang(), settings.form(), context, listed);
     }
 
     /** Cut-off output becomes "", which every rebuild rejects, so the next fallback step runs. */

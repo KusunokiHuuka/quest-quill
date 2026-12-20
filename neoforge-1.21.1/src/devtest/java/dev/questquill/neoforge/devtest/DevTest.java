@@ -78,6 +78,16 @@ public final class DevTest {
 
     private void tick() {
         Minecraft mc = Minecraft.getInstance();
+        if (script.equals("config")) {
+            if (wait > 0) {
+                wait--;
+                return;
+            }
+            if (mc.screen instanceof TitleScreen || step > 0) {
+                runConfig(mc);
+            }
+            return;
+        }
         if (!worldStarted) {
             if (mc.screen instanceof TitleScreen) {
                 worldStarted = true;
@@ -283,6 +293,100 @@ public final class DevTest {
             }
             default -> throw new IllegalStateException();
         }
+    }
+
+    // ---- config screen script: opens the sections and the language list, screenshots ----
+
+    private void runConfig(Minecraft mc) {
+        switch (step) {
+            case 0 -> {
+                var mod = net.neoforged.fml.ModList.get().getModContainerById("questquill").orElseThrow();
+                mc.setScreen(dev.questquill.neoforge.client.QuillConfigScreen.create(mod, mc.screen));
+                step = 1;
+                wait = 10;
+            }
+            case 1 -> {
+                // with one config file NeoForge opens it at once; else press its button
+                if (findButton(mc.screen, "翻訳...") == null) {
+                    check("config file button", press(mc, "Quest Quill"));
+                }
+                step = 2;
+                wait = 10;
+            }
+            case 2 -> {
+                shot(mc, label + "-config-0-top");
+                check("translation section", press(mc, "翻訳..."));
+                step = 3;
+                wait = 10;
+            }
+            case 3 -> {
+                shot(mc, label + "-config-1-translation");
+                check("language button", press(mc, "自動:"));
+                step = 4;
+                wait = 10;
+            }
+            case 4 -> {
+                shot(mc, label + "-config-2-languages");
+                report.add("language screen: " + mc.screen.getClass().getSimpleName());
+                mc.screen.onClose();
+                step = 5;
+                wait = 10;
+            }
+            case 5 -> {
+                mc.screen.onClose(); // back to the file's sections
+                step = 6;
+                wait = 10;
+            }
+            case 6 -> {
+                check("engine section", press(mc, "翻訳エンジン..."));
+                step = 7;
+                wait = 10;
+            }
+            case 7 -> {
+                shot(mc, label + "-config-3-engine");
+                check("model size cycles", press(mc, "2B"));
+                step = 8;
+                wait = 5;
+            }
+            case 8 -> {
+                shot(mc, label + "-config-4-model-8b");
+                check("model is now 8b", "8b".equals(dev.questquill.neoforge.TranslateConfig.MODEL.get()));
+                press(mc, "8B"); // back to 2b... the list wraps: 8b -> 0.8b -> 2b
+                press(mc, "0.8B");
+                check("model back to 2b", "2b".equals(dev.questquill.neoforge.TranslateConfig.MODEL.get()));
+                mc.screen.onClose();
+                step = 9;
+                wait = 5;
+            }
+            default -> finish(mc);
+        }
+    }
+
+    /** Presses the first button on the screen whose text contains {@code text}. */
+    private static boolean press(Minecraft mc, String text) {
+        var b = findButton(mc.screen, text);
+        if (b == null) {
+            LOG.warn("[devtest] no button with {}", text);
+            return false;
+        }
+        b.onPress();
+        return true;
+    }
+
+    private static net.minecraft.client.gui.components.AbstractButton findButton(
+            net.minecraft.client.gui.components.events.ContainerEventHandler parent, String text) {
+        for (var child : parent.children()) {
+            if (child instanceof net.minecraft.client.gui.components.AbstractButton b && b.getMessage().getString().contains(text)) {
+                return b;
+            }
+            if (child instanceof net.minecraft.client.gui.components.events.ContainerEventHandler c) {
+                var found = findButton(c, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
     }
 
     /** True while translations are still running (and the timeout is not reached). */

@@ -8,6 +8,8 @@ import net.minecraft.locale.Language;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
+import net.neoforged.fml.ModList;
+import net.neoforged.neoforgespi.language.IModInfo;
 import org.slf4j.Logger;
 
 import java.io.InputStream;
@@ -111,6 +113,8 @@ public final class GlossaryLoader {
             index = GlossaryIndex.build(source, load(rm, spec.nameLocale()), GlossaryIndex::isNameKey,
                     LanguageCodes.fromMinecraft(spec.nameLocale()));
         }
+        // mod names stay as they are in both modes: they have no official translation
+        index = index.withKeptNames(ModList.get().getMods().stream().map(IModInfo::getDisplayName).toList());
         LOG.info("Name glossary {}: {} terms from {} {} entries in {} ms", spec, index.size(), source.size(),
                 spec.sourceLocale(), (System.nanoTime() - t0) / 1_000_000);
         return index;

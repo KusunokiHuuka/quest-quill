@@ -4,8 +4,12 @@ import dev.questquill.core.prompt.GlossaryEntry;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -19,23 +23,30 @@ import java.util.regex.Pattern;
  * glossary's target name ({@code ブロンズかまど}). The glossary alone only hints a name to the model,
  * which then still translates about one in ten its own way ("Furnace" as 炉).
  *
+ * <p>When a name is the whole content of one of the line's own tags ({@code <1>Furnace</1>}, from
+ * {@code &aFurnace&r}, the usual way quests colour item names), that tag is used as the name tag
+ * and no second one is nested in it: the model tends to drop an inner tag there and translate the
+ * name its own way.
+ *
  * <p>Lower-case mentions ("smelt it in a furnace") are ordinary words and left to the model. A
  * possessive {@code 's} stays outside the tag, so the model turns it into its own grammar (の).
  */
 public final class NameGuard {
-    private record Span(int start, int end, String replacement) {
+    /** One name: the tag {@code id} around it, and whether that tag is one of the line's own. */
+    private record Name(int id, boolean lineTag, String replacement) {
+    }
+
+    private record Span(int start, int end, String replacement, int lineTagId) {
     }
 
     private final TagSyntax syntax;
     private final String source;
-    private final int firstId;
-    private final List<String> replacements;
+    private final Map<Integer, Name> names;
 
-    private NameGuard(TagSyntax syntax, String source, int firstId, List<String> replacements) {
+    private NameGuard(TagSyntax syntax, String source, Map<Integer, Name> names) {
         this.syntax = syntax;
         this.source = source;
-        this.firstId = firstId;
-        this.replacements = replacements;
+        this.names = names;
     }
 
     /**
@@ -45,6 +56,7 @@ public final class NameGuard {
      * @param firstId      first free tag id (after the line's styled runs and atoms)
      */
     public static NameGuard wrap(String tagged, List<GlossaryEntry> terms, boolean keepOriginal, TagSyntax syntax, int firstId) {
+        List<int[]> lineTags = lineTags(tagged, syntax);
         List<GlossaryEntry> longestFirst = new ArrayList<>(terms);
         longestFirst.sort(Comparator.comparingInt((GlossaryEntry e) -> e.source().length()).reversed());
         List<Span> spans = new ArrayList<>();
@@ -56,24 +68,35 @@ public final class NameGuard {
                 if (Character.isLowerCase(tagged.charAt(s)) || overlaps(spans, s, end)) {
                     continue;
                 }
-                spans.add(new Span(s, end, keepOriginal ? tagged.substring(s, end) : e.target()));
+                String replacement = keepOriginal ? tagged.substring(s, end) : e.target();
+                int[] lineTag = lineTagAround(tagged, lineTags, s, end);
+                if (lineTag != null) {
+                    // keep what the run has besides the name ("&3Distillery:&r", "&aFurnace &r")
+                    replacement = tagged.substring(lineTag[1], s) + replacement + tagged.substring(end, lineTag[2]);
+                }
+                spans.add(new Span(s, end, replacement, lineTag == null ? 0 : lineTag[0]));
             }
         }
         if (spans.isEmpty()) {
-            return new NameGuard(syntax, tagged, firstId, List.of());
+            return new NameGuard(syntax, tagged, Map.of());
         }
         spans.sort(Comparator.comparingInt(Span::start));
         StringBuilder sb = new StringBuilder();
-        List<String> replacements = new ArrayList<>();
+        Map<Integer, Name> names = new LinkedHashMap<>();
+        int next = firstId;
         int pos = 0;
         for (Span sp : spans) {
-            int id = firstId + replacements.size();
+            if (sp.lineTagId() > 0) {
+                names.put(sp.lineTagId(), new Name(sp.lineTagId(), true, sp.replacement()));
+                continue; // the text stays as it is: the line's tag already surrounds exactly the name
+            }
+            int id = next++;
             sb.append(tagged, pos, sp.start()).append(syntax.open(id)).append(tagged, sp.start(), sp.end()).append(syntax.close(id));
-            replacements.add(sp.replacement());
+            names.put(id, new Name(id, false, sp.replacement()));
             pos = sp.end();
         }
         sb.append(tagged.substring(pos));
-        return new NameGuard(syntax, sb.toString(), firstId, List.copyOf(replacements));
+        return new NameGuard(syntax, sb.toString(), Map.copyOf(names));
     }
 
     /** Text for the model. */
@@ -81,65 +104,94 @@ public final class NameGuard {
         return source;
     }
 
-    /** Names wrapped. */
+    /** Names guarded. */
     public int count() {
-        return replacements.size();
+        return names.size();
+    }
+
+    /** Whether {@link #source()} has tags the line itself does not have. */
+    public boolean addsTags() {
+        return names.values().stream().anyMatch(n -> !n.lineTag());
     }
 
     /**
-     * Puts the names into the model's output and removes their tags. {@code strict}: every name
-     * tag must come back as a pair; otherwise missing ones are accepted and stray tags dropped,
-     * leaving the model's own words where a tag went missing.
+     * Puts the names into the model's output and removes the tags added for them (the line's own
+     * tags stay, with the name as their content). {@code strict}: every name tag must come back as
+     * a pair; otherwise missing ones are accepted and stray added tags dropped, leaving the model's
+     * own words where a tag went missing.
      */
     public Optional<String> restore(String output, boolean strict) {
-        if (replacements.isEmpty()) {
+        if (names.isEmpty()) {
             return Optional.of(output);
         }
-        boolean[] seen = new boolean[replacements.size()];
+        Set<Integer> seen = new HashSet<>();
         StringBuilder sb = new StringBuilder();
         Matcher m = syntax.pattern().matcher(output);
         int pos = 0;
         while (m.find()) {
-            int idx = id(m.group(2)) - firstId;
-            if (idx < 0 || idx >= replacements.size()) {
+            Name name = names.get(id(m.group(2)));
+            if (name == null) {
                 continue; // one of the line's own tags: left for TaggedText
             }
             boolean close = !m.group(1).isEmpty();
             boolean atom = !m.group(3).isEmpty();
-            sb.append(output, pos, m.start());
-            pos = m.end();
             if (atom) {
-                sb.append(replacements.get(idx)); // collapsed to <4/>: still the name
-                seen[idx] = true;
-            } else if (!close) {
-                Matcher closing = closeTag(output, m.end(), idx + firstId);
-                if (closing != null && hasTag(output, m.end(), closing.start())) {
-                    // another tag inside the name (nesting swapped by the model): replacing the
-                    // content would delete it, and with it a colour or click event
-                    if (strict) {
-                        return Optional.empty();
-                    }
-                    continue; // the stray closing tag is dropped when it is reached
+                // collapsed to <4/>: still the name
+                sb.append(output, pos, m.start());
+                sb.append(name.lineTag()
+                        ? syntax.open(name.id()) + name.replacement() + syntax.close(name.id())
+                        : name.replacement());
+                pos = m.end();
+                seen.add(name.id());
+                continue;
+            }
+            if (close) {
+                if (name.lineTag()) {
+                    continue; // the line's closing tag without its opening one: TaggedText decides
                 }
-                if (closing != null) {
-                    sb.append(replacements.get(idx));
-                    pos = closing.end();
-                    m.region(pos, output.length());
-                    seen[idx] = true;
-                } else if (strict) {
+                if (strict) {
+                    return Optional.empty(); // a closing tag without its opening one
+                }
+                sb.append(output, pos, m.start());
+                pos = m.end();
+                continue;
+            }
+            Matcher closing = closeTag(output, m.end(), name.id());
+            if (closing != null && hasTag(output, m.end(), closing.start())) {
+                // another tag inside the name (nesting swapped by the model): replacing the
+                // content would delete it, and with it a colour or click event
+                if (strict) {
                     return Optional.empty();
                 }
-            } else if (strict) {
-                return Optional.empty(); // a closing tag without its opening one
+                if (!name.lineTag()) {
+                    sb.append(output, pos, m.start());
+                    pos = m.end(); // the stray closing tag is dropped when it is reached
+                }
+                continue;
             }
+            if (closing == null) {
+                if (strict) {
+                    return Optional.empty();
+                }
+                if (!name.lineTag()) {
+                    sb.append(output, pos, m.start());
+                    pos = m.end();
+                }
+                continue;
+            }
+            sb.append(output, pos, m.start());
+            if (name.lineTag()) {
+                sb.append(m.group()).append(name.replacement()).append(closing.group());
+            } else {
+                sb.append(name.replacement());
+            }
+            pos = closing.end();
+            m.region(pos, output.length());
+            seen.add(name.id());
         }
         sb.append(output.substring(pos));
-        if (strict) {
-            for (boolean b : seen) {
-                if (!b) {
-                    return Optional.empty();
-                }
-            }
+        if (strict && seen.size() < names.size()) {
+            return Optional.empty();
         }
         return Optional.of(sb.toString());
     }
@@ -157,6 +209,51 @@ public final class NameGuard {
 
     private boolean hasTag(String output, int from, int to) {
         return syntax.pattern().matcher(output).region(from, to).find();
+    }
+
+    /** The line's own tag pairs holding only text: {id, content start, content end}. */
+    private static List<int[]> lineTags(String tagged, TagSyntax syntax) {
+        List<int[]> out = new ArrayList<>();
+        Matcher m = syntax.pattern().matcher(tagged);
+        int openId = -1;
+        int openEnd = -1;
+        while (m.find()) {
+            boolean close = !m.group(1).isEmpty();
+            boolean atom = !m.group(3).isEmpty();
+            int id = id(m.group(2));
+            if (!close && !atom) {
+                openId = id;
+                openEnd = m.end();
+            } else if (close && id == openId) {
+                out.add(new int[]{id, openEnd, m.start()});
+                openId = -1;
+            } else {
+                openId = -1;
+            }
+        }
+        return out;
+    }
+
+    /**
+     * The line's tag pair whose content is the name plus, at most, spaces and punctuation around
+     * it; null when the run has other words too.
+     */
+    private static int[] lineTagAround(String tagged, List<int[]> lineTags, int start, int end) {
+        for (int[] t : lineTags) {
+            if (t[1] <= start && end <= t[2] && !hasLetterOrDigit(tagged, t[1], start) && !hasLetterOrDigit(tagged, end, t[2])) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasLetterOrDigit(String s, int from, int to) {
+        for (int i = from; i < to; i++) {
+            if (Character.isLetterOrDigit(s.charAt(i))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static int id(String digits) {

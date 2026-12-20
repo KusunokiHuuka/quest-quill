@@ -1,6 +1,8 @@
 package dev.questquill.core.markup;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
 
 /**
  * One translatable FTB Quests line split into text the model sees and the styling it must not see.
@@ -38,6 +40,39 @@ public abstract sealed class MarkedLine permits LegacyLine, JsonLine {
     /** True when the source carries any tag the model must preserve. */
     public final boolean hasTags() {
         return styledCount() + atomCount() > 0;
+    }
+
+    /** True when one style covers the whole line, so it has no styled tags ({@code &aFurnace&r} alone). */
+    public abstract boolean uniformlyStyled();
+
+    /**
+     * The text of each styled run that holds only text (no nested tag), in order; for a line in
+     * one style, its whole text.
+     */
+    public final List<String> styledTexts() {
+        if (uniformlyStyled()) {
+            return List.of(plainText());
+        }
+        List<String> out = new ArrayList<>();
+        String src = source();
+        Matcher m = syntax.pattern().matcher(src);
+        int openEnd = -1;
+        int openId = -1;
+        while (m.find()) {
+            boolean close = !m.group(1).isEmpty();
+            boolean atom = !m.group(3).isEmpty();
+            int id = TagSyntax.id(m.group(2));
+            if (!close && !atom) {
+                openEnd = m.end();
+                openId = id;
+            } else if (close && id == openId && openEnd >= 0) {
+                out.add(src.substring(openEnd, m.start()));
+                openId = -1;
+            } else {
+                openId = -1; // a nested tag: not plain text
+            }
+        }
+        return out;
     }
 
     /** Rebuilds the line in its original format from parsed model output. */

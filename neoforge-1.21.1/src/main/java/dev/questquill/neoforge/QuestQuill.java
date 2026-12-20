@@ -19,7 +19,7 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
-import net.neoforged.neoforge.client.gui.ConfigurationScreen;
+import dev.questquill.neoforge.client.QuillConfigScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
@@ -36,7 +36,7 @@ public final class QuestQuill {
     public QuestQuill(IEventBus modBus, ModContainer container) {
         adoptLegacyConfig();
         container.registerConfig(ModConfig.Type.CLIENT, TranslateConfig.SPEC);
-        container.registerExtensionPoint(IConfigScreenFactory.class, ConfigurationScreen::new);
+        container.registerExtensionPoint(IConfigScreenFactory.class, QuillConfigScreen::create);
 
         TranslatorService service = TranslatorService.createDefault(FMLPaths.GAMEDIR.get());
         QuestTextHook.init(service);

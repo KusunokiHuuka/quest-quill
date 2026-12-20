@@ -276,6 +276,11 @@ public final class JsonLine extends MarkedLine {
     }
 
     @Override
+    public boolean uniformlyStyled() {
+        return uniform;
+    }
+
+    @Override
     public int styledCount() {
         return leafOfStyled.length;
     }

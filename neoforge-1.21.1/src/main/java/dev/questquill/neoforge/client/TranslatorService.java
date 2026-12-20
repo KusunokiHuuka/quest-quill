@@ -190,9 +190,15 @@ public final class TranslatorService {
         glossaries.invalidate();
     }
 
-    /** {@code translateItemNames = false}: names stay as written in the quest text. */
+    /** Item names stay as written in the quest text ({@code translateItemNames} OFF, or AUTO resolving to OFF). */
     static boolean keepNames(QuestTextHook.Langs langs) {
-        return !TranslateConfig.TRANSLATE_ITEM_NAMES.get();
+        return switch (TranslateConfig.TRANSLATE_ITEM_NAMES.get()) {
+            case ON -> false;
+            case OFF -> true;
+            // the game shows the source language's names (JEI, tooltips): keep the quest's names to match
+            case AUTO -> langs.sourceLocale().equalsIgnoreCase(
+                    net.minecraft.client.Minecraft.getInstance().getLanguageManager().getSelected());
+        };
     }
 
     private static GlossaryLoader.Spec glossarySpec(QuestTextHook.Langs langs, boolean keepNames) {

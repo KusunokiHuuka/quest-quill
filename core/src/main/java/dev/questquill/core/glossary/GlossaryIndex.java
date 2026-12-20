@@ -4,12 +4,15 @@ import dev.questquill.core.prompt.GlossaryEntry;
 import dev.questquill.core.prompt.Languages;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 
@@ -30,20 +33,60 @@ public final class GlossaryIndex {
             ".desc", ".description", ".tooltip", ".lore", ".info", ".hint", ".subtitle", ".tip");
     private static final int MAX_TERM_CHARS = 48;
 
-    private record Term(String[] words, String source, String target) {
+    /** {@code wholeOnly}: matched only as a whole text or coloured run (one-word mod names). */
+    private record Term(String[] words, String source, String target, boolean wholeOnly) {
+        Term(String[] words, String source, String target) {
+            this(words, source, target, false);
+        }
     }
 
     /** First word, lower-case -> terms starting with it, longest first. */
     private final Map<String, List<Term>> byFirstWord;
+    /** Last words of the names, lower-case: what item names end with (Block, Bus, Ingot, ...). */
+    private final Set<String> lastWords;
     private final int size;
 
     private GlossaryIndex(Map<String, List<Term>> byFirstWord, int size) {
+        this(byFirstWord, size, lastWordsOf(byFirstWord));
+    }
+
+    private GlossaryIndex(Map<String, List<Term>> byFirstWord, int size, Set<String> lastWords) {
         this.byFirstWord = byFirstWord;
         this.size = size;
+        this.lastWords = lastWords;
+    }
+
+    private static Set<String> lastWordsOf(Map<String, List<Term>> byFirstWord) {
+        Set<String> last = new HashSet<>();
+        for (List<Term> terms : byFirstWord.values()) {
+            for (Term t : terms) {
+                last.add(t.words()[t.words().length - 1].toLowerCase(Locale.ROOT));
+            }
+        }
+        return Set.copyOf(last);
     }
 
     public static GlossaryIndex empty() {
         return new GlossaryIndex(Map.of(), 0);
+    }
+
+    /**
+     * Whether {@code word} ends some name here, plural allowed: an unknown "Creosote Coated
+     * Charcoal Block" ends like names do, "Click Here" or "Read This First" do not.
+     */
+    public boolean endsAName(String word) {
+        String w = word.toLowerCase(Locale.ROOT);
+        if (lastWords.contains(w)) {
+            return true;
+        }
+        for (String t : new String[]{w.endsWith("es") ? w.substring(0, w.length() - 2) : null,
+                w.endsWith("s") ? w.substring(0, w.length() - 1) : null,
+                w.endsWith("ies") ? w.substring(0, w.length() - 3) + "y" : null}) {
+            if (t != null && !t.isEmpty() && lastWords.contains(t)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Default filter: object-name keys only, no descriptions or tooltips. */
@@ -140,6 +183,70 @@ public final class GlossaryIndex {
         return size;
     }
 
+    /**
+     * This index plus {@code names} kept as they are (mod names: "Modern Industrialization" has
+     * no official translation and must not become 現代の工業化). A name already here keeps its entry.
+     * One-word names ("Create", "Artifacts") are ordinary words too: they count only as a whole
+     * text or coloured run ({@link #whole}). The names do not change {@link #endsAName}, which
+     * stays about item names ("Core", "Lib" or "API" do not end items).
+     */
+    public GlossaryIndex withKeptNames(Collection<String> names) {
+        Map<String, List<Term>> index = new HashMap<>();
+        byFirstWord.forEach((k, v) -> index.put(k, new ArrayList<>(v)));
+        int added = 0;
+        for (String raw : names) {
+            if (raw == null || !usable(raw, 3)) {
+                continue;
+            }
+            String name = raw.strip();
+            String[] w = words(name);
+            if (w.length == 0) {
+                continue;
+            }
+            List<Term> list = index.computeIfAbsent(w[0].toLowerCase(Locale.ROOT), k -> new ArrayList<>());
+            if (list.stream().anyMatch(t -> t.source().equalsIgnoreCase(name))) {
+                continue;
+            }
+            list.add(new Term(w, name, name, w.length == 1));
+            added++;
+        }
+        if (added == 0) {
+            return this;
+        }
+        Comparator<Term> longestFirst = Comparator.comparingInt((Term t) -> t.words().length).reversed();
+        index.values().forEach(l -> l.sort(longestFirst));
+        return new GlossaryIndex(index, size + added, lastWords);
+    }
+
+    /**
+     * The term that is all of {@code text} (any number of words, the last one possibly plural),
+     * e.g. the content of a coloured run ({@code &aFurnace&r}): highlighted by the quest's author,
+     * so a name even where {@link #match} would not trust a single word.
+     */
+    public Optional<GlossaryEntry> whole(String text) {
+        String[] words = words(text);
+        if (size == 0 || words.length == 0) {
+            return Optional.empty();
+        }
+        List<Term> candidates = byFirstWord.get(words[0].toLowerCase(Locale.ROOT));
+        if (candidates == null) {
+            return Optional.empty();
+        }
+        for (Term t : candidates) {
+            if (t.words().length != words.length) {
+                continue;
+            }
+            boolean all = true;
+            for (int k = 0; k < words.length && all; k++) {
+                all = wordMatches(words[k], t.words()[k], k == words.length - 1);
+            }
+            if (all) {
+                return Optional.of(new GlossaryEntry(t.source(), t.target()));
+            }
+        }
+        return Optional.empty();
+    }
+
     /** Terms found in {@code text}, in order of first appearance, at most {@code limit}. */
     public List<GlossaryEntry> match(String text, int limit) {
         if (size == 0 || limit <= 0) {
@@ -175,9 +282,14 @@ public final class GlossaryIndex {
             if (words.length == 1) {
                 return wordMatches(w, tw[0], true); // the whole text is the term, e.g. a quest title
             }
+            if (t.wholeOnly()) {
+                return false;
+            }
             // Mid-sentence and capitalised, but not part of a longer name ("Beam" in "Beam Optics").
+            // A capitalised "The"/"A"/"Your" before it starts the sentence, not a longer name.
             return at > 0 && Character.isUpperCase(w.charAt(0)) && wordMatches(w, tw[0], true)
-                    && !capitalised(words, at - 1) && !capitalised(words, at + 1);
+                    && !(capitalised(words, at - 1) && !SENTENCE_STARTERS.contains(words[at - 1].toLowerCase(Locale.ROOT)))
+                    && !capitalised(words, at + 1);
         }
         for (int k = 0; k < tw.length; k++) {
             if (!wordMatches(words[at + k], tw[k], k == tw.length - 1)) {
@@ -186,6 +298,12 @@ public final class GlossaryIndex {
         }
         return true;
     }
+
+    /** Words that are capitalised because a sentence starts with them. */
+    private static final Set<String> SENTENCE_STARTERS = Set.of(
+            "the", "a", "an", "this", "that", "these", "those", "your", "each", "every", "any", "its",
+            "their", "our", "my", "some", "one", "no", "use", "make", "craft", "place", "put", "build",
+            "get", "find", "smelt", "grab", "bring", "insert");
 
     private static boolean capitalised(String[] words, int i) {
         return i >= 0 && i < words.length && Character.isUpperCase(words[i].charAt(0));
