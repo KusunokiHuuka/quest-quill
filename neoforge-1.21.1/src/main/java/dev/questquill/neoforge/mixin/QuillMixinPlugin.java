@@ -17,7 +17,8 @@ import java.util.Set;
  * the game still starts.
  */
 public final class QuillMixinPlugin implements IMixinConfigPlugin {
-    private static final String GUIDEME_SERIES = "21.1.";
+    /** GuideME versions the guide mixins were written against. */
+    public static final String GUIDEME_SERIES = "21.1.";
 
     @Override
     public void onLoad(String mixinPackage) {

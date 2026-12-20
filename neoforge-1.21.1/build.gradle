@@ -116,6 +116,7 @@ processResources {
 jar {
     // Ship core's classes in the mod jar (Gson comes from Minecraft).
     from(coreMain.output)
+    from(rootProject.file('LICENSE')) { rename { 'LICENSE_questquill' } }
     manifest {
         attributes(
                 'Implementation-Title': 'Quest Quill',

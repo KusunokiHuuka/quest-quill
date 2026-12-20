@@ -283,12 +283,12 @@ public final class TranslateController {
             notice(Component.translatable("questquill.msg.chapter_done", chapter.getTitle()));
             return;
         }
-        ui.startBatch(new ChapterGroup(chapterId));
+        int run = ui.startBatch(new ChapterGroup(chapterId));
         notice(Component.translatable("questquill.msg.chapter_started", chapter.getTitle(), chapter.getQuests().size(),
                 CHAPTER_KEY.getTranslatedKeyMessage()));
         submit(langs, fields, qt, new ChapterGroup(chapterId), Priority.BATCH, false)
                 .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
-                    if (ui.finishBatch(new ChapterGroup(chapterId)) && err == null) {
+                    if (ui.finishBatch(new ChapterGroup(chapterId), run) && err == null) {
                         notice(Component.translatable("questquill.msg.chapter_finished", chapter.getTitle()));
                     }
                 }));

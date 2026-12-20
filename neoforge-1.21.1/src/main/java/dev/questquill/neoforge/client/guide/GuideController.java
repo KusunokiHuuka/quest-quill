@@ -45,8 +45,12 @@ public final class GuideController {
     private record GuideGroup(ResourceLocation guideId) {
     }
 
-    /** Owner of a translated line: the page to refresh. */
+    /** Owner of a translated body line: the page to refresh. */
     private record PageRef(ResourceLocation guideId, ResourceLocation pageId) {
+    }
+
+    /** Owner of a translated navigation title: the guide's sidebar to rebuild. */
+    private record TitleRef(ResourceLocation guideId) {
     }
 
     private final TranslateUi ui;
@@ -95,32 +99,31 @@ public final class GuideController {
             return;
         }
         GuideHook.invalidate();
+        // each sidebar once
+        Iterable<MutableGuide> guides = dirtyAll ? guideme.internal.GuideRegistry.getAll()
+                : dirtyNavigation.stream().map(guideme.internal.GuideRegistry::getById)
+                .filter(java.util.Objects::nonNull).toList();
+        for (MutableGuide guide : guides) {
+            refreshNavigation(guide);
+        }
+        // the open page only when its own text changed, or it lists titles that did; reloading
+        // drops GuideME's textures and scene meshes, so not on every line of a whole-guide batch
         GuideScreen gs = guideScreen(Minecraft.getInstance().screen);
         if (gs != null && gs.getGuide() instanceof MutableGuide guide) {
-            if (dirtyAll || dirtyNavigation.contains(guide.getId())) {
-                refreshNavigation(guide);
-            }
-            if (dirtyAll || dirtyNavigation.contains(guide.getId())
-                    || dirtyPages.contains(new PageRef(guide.getId(), gs.getCurrentPageId()))) {
-                // titles also show inside pages (lists of sub-pages), so a new title reloads too
+            ResourceLocation pageId = gs.getCurrentPageId();
+            if (dirtyAll || dirtyPages.contains(new PageRef(guide.getId(), pageId))
+                    || (dirtyNavigation.contains(guide.getId()) && listsTitles(guide, pageId))) {
                 gs.reloadPage();
-            }
-        }
-        if (dirtyAll) {
-            for (MutableGuide guide : guideme.internal.GuideRegistry.getAll()) {
-                refreshNavigation(guide);
-            }
-        } else {
-            for (ResourceLocation id : dirtyNavigation) {
-                MutableGuide guide = guideme.internal.GuideRegistry.getById(id);
-                if (guide != null) {
-                    refreshNavigation(guide);
-                }
             }
         }
         dirtyAll = false;
         dirtyPages.clear();
         dirtyNavigation.clear();
+    }
+
+    /** Resource packs or the game language changed: pages were loaded again. */
+    void onResourcesReloaded() {
+        GuideHook.invalidate();
     }
 
     /** Config saved: new settings apply to every page. Progress was reset. */
@@ -182,8 +185,9 @@ public final class GuideController {
         if (action.next() == DisplayState.TRANSLATED) {
             // the navigation reads translated from now on, also with autoShowCached off
             GuideHook.setState(guideId.toString(), DisplayState.TRANSLATED);
-            dirtyNavigation.add(guideId);
         }
+        // the page's sidebar title follows the page, translated or original
+        dirtyNavigation.add(guideId);
         dirtyPages.add(ref);
         if (action.translateMissing()) {
             submit(langs, jobs, qt, key, Priority.INTERACTIVE, false);
@@ -228,7 +232,7 @@ public final class GuideController {
         if (qt == null) {
             return;
         }
-        // in navigation order, so the pages near the top are done first
+        // pages in the sidebar first, then the rest, each by id
         pages.sort(Comparator.comparing((ParsedGuidePage p) -> p.getFrontmatter().navigationEntry() == null)
                 .thenComparing(p -> p.getId().toString()));
         List<TranslateUi.Job> jobs = new ArrayList<>();
@@ -254,12 +258,12 @@ public final class GuideController {
             ui.notice(Component.translatable("questquill.msg.guide_done", name));
             return;
         }
-        ui.startBatch(group);
+        int run = ui.startBatch(group);
         ui.notice(Component.translatable("questquill.msg.guide_started", name, pages.size(),
                 TranslateUi.BATCH_KEY.getTranslatedKeyMessage()));
         submit(langs, jobs, qt, group, Priority.BATCH, false)
                 .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
-                    if (ui.finishBatch(group) && err == null) {
+                    if (ui.finishBatch(group, run) && err == null) {
                         ui.notice(Component.translatable("questquill.msg.guide_finished", name));
                     }
                 }));
@@ -298,9 +302,8 @@ public final class GuideController {
         String title = GuideHook.title(page);
         List<String> lines = new ArrayList<>();
         try {
-            ParsedGuidePage fresh = guideme.compiler.PageCompiler.parse(page.getSourcePack(), page.getLanguage(),
-                    page.getId(), GuideHook.source(page));
-            for (GuideMarkdown.Block b : GuideMarkdown.blocks(fresh.getAstRoot())) {
+            // only reads the tree, so GuideME's own one will do
+            for (GuideMarkdown.Block b : GuideMarkdown.blocks(page.getAstRoot())) {
                 lines.add(b.line());
             }
         } catch (RuntimeException e) {
@@ -310,7 +313,7 @@ public final class GuideController {
             out.add(new TranslateUi.Job(lines, true, title, ref));
         }
         if (title != null) {
-            out.add(new TranslateUi.Job(List.of(GuideMarkdown.titleLine(title)), false, null, ref));
+            out.add(new TranslateUi.Job(List.of(GuideMarkdown.titleLine(title)), false, null, new TitleRef(guideId)));
         }
         return out;
     }
@@ -318,9 +321,11 @@ public final class GuideController {
     private CompletableFuture<Void> submit(Langs langs, List<TranslateUi.Job> jobs, QuestTextTranslator qt, Object group,
                                            Priority priority, boolean force) {
         return ui.submit(langs, jobs, qt, group, priority, force, owner -> {
-            PageRef ref = (PageRef) owner;
-            dirtyPages.add(ref);
-            dirtyNavigation.add(ref.guideId());
+            if (owner instanceof TitleRef t) {
+                dirtyNavigation.add(t.guideId());
+            } else {
+                dirtyPages.add((PageRef) owner);
+            }
         });
     }
 
@@ -335,6 +340,30 @@ public final class GuideController {
         } catch (RuntimeException e) {
             LOG.warn("Could not rebuild the navigation of guide {}", guide.getId(), e);
         }
+    }
+
+    /**
+     * True when the page shows other pages' titles (a list of sub-pages or a category), so a
+     * translated title changes it.
+     */
+    private static boolean listsTitles(MutableGuide guide, ResourceLocation pageId) {
+        ParsedGuidePage page = GuideHook.original(() -> guide.getParsedPage(pageId));
+        if (page == null) {
+            return false;
+        }
+        boolean[] found = {false};
+        page.getAstRoot().visit(new guideme.libs.mdast.MdAstVisitor() {
+            @Override
+            public Result beforeNode(guideme.libs.mdast.model.MdAstNode node) {
+                if (node instanceof guideme.libs.mdast.mdx.model.MdxJsxFlowElement e
+                        && ("SubPages".equals(e.name()) || "CategoryIndex".equals(e.name()))) {
+                    found[0] = true;
+                    return Result.STOP;
+                }
+                return Result.CONTINUE;
+            }
+        });
+        return found[0];
     }
 
     /** The guide's start page title, or its id. */

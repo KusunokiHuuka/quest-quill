@@ -50,6 +50,7 @@ public final class QuestQuill {
         TranslatorService service = TranslatorService.createDefault(FMLPaths.GAMEDIR.get());
         TranslateUi ui = new TranslateUi(service);
         List<Runnable> onConfigChanged = new ArrayList<>();
+        List<Runnable> onResourcesReloaded = new ArrayList<>();
 
         modBus.addListener(RegisterKeyMappingsEvent.class, e -> {
             e.register(TranslateUi.TRANSLATE_KEY);
@@ -58,7 +59,10 @@ public final class QuestQuill {
         });
         // resource packs or the game language changed: the name glossary is built again on next use
         modBus.addListener(RegisterClientReloadListenersEvent.class, e -> e.registerReloadListener(
-                (ResourceManagerReloadListener) rm -> service.onResourcesReloaded()));
+                (ResourceManagerReloadListener) rm -> {
+                    service.onResourcesReloaded();
+                    onResourcesReloaded.forEach(Runnable::run);
+                }));
         modBus.addListener(ModConfigEvent.Reloading.class, e -> {
             if (e.getConfig().getSpec() == TranslateConfig.SPEC) {
                 Minecraft.getInstance().execute(() -> {
@@ -81,8 +85,16 @@ public final class QuestQuill {
             onConfigChanged.add(controller::onConfigChanged);
             questController = controller;
         }
-        if (ModList.get().isLoaded("guideme") && QuillMixinPlugin.guideSupported()) {
-            onConfigChanged.add(GuideSupport.init(ui));
+        if (ModList.get().isLoaded("guideme")) {
+            if (QuillMixinPlugin.guideSupported()) {
+                GuideSupport.Hooks guides = GuideSupport.init(ui);
+                onConfigChanged.add(guides.onConfigChanged());
+                onResourcesReloaded.add(guides.onResourcesReloaded());
+            } else {
+                LogUtils.getLogger().warn("GuideME {} is not a version Quest Quill supports ({}x): guides are not translated",
+                        ModList.get().getModContainerById("guideme").map(c -> c.getModInfo().getVersion().toString()).orElse("?"),
+                        QuillMixinPlugin.GUIDEME_SERIES);
+            }
         }
 
         // Development only: scripted in-game check (src/devtest, not in the release jar).

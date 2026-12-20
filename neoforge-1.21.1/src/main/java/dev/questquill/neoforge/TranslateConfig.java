@@ -59,13 +59,13 @@ public final class TranslateConfig {
         ModConfigSpec.Builder b = new ModConfigSpec.Builder();
 
         b.push("translation");
-        ENABLED = b.comment("Show translations in the quest book. Off: the mod does nothing.")
+        ENABLED = b.comment("Show translations in quest books and guides. Off: the mod does nothing.")
                 .translation("questquill.configuration.enabled")
                 .define("enabled", true);
         TARGET_LANGUAGE = b.comment(
-                        "Language to translate quests into.",
+                        "Language to translate quests and guides into.",
                         "\"auto\" = the game language. Or a Minecraft locale such as \"ja_jp\", \"ko_kr\", \"fr_fr\":",
-                        "play in one language (its item names) while reading quest text in another.",
+                        "play in one language (its item names) while reading quests and guides in another.",
                         "Any of PLaMo 3 Translate's 53 languages: ar az be bg bn ca ceb de en es et eu fa fr gu he hi",
                         "hr hu hy id it ja jv ka kk km ko lt lv ml mr ms my ne nl pa pl ru si sk sl sr sw ta te th",
                         "tl ur uz vi zh (zh_cn, zh_tw). Others (pt, tr, uk, sv, cs, ...) are not supported by the model.")
@@ -73,8 +73,8 @@ public final class TranslateConfig {
                 .define("targetLanguage", "auto", TranslateConfig::isLocaleSetting);
         AUTO_SHOW_CACHED = b.comment(
                         "true: text that was translated before is shown translated right away;",
-                        "      G translates what is missing, or switches the open quest back to the original.",
-                        "false: every quest shows the original until G is pressed on it.")
+                        "      G translates what is missing, or switches the open quest or page back to the original.",
+                        "false: every quest and guide page shows the original until G is pressed on it.")
                 .translation("questquill.configuration.autoShowCached")
                 .define("autoShowCached", true);
         FORM = b.comment("Japanese only: POLITE (desu/masu) or PLAIN.")

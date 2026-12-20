@@ -29,6 +29,7 @@ final class GuideScript {
     private static String originalText;
     private static int originalItemLinks;
     private static String originalTitle;
+    private static boolean cachedChecked;
 
     private GuideScript() {
     }
@@ -49,6 +50,16 @@ final class GuideScript {
                 t.wait = 40;
             }
             case 1 -> {
+                if (!cachedChecked && hasCjk(navTitle(start))) {
+                    // translated in an earlier run and shown from the cache: G first goes back to the original
+                    cachedChecked = true;
+                    t.report.add("start page shown translated from the cache: " + navTitle(start));
+                    t.check("cached translation shown without a key press", hasCjk(text(start)));
+                    DevTest.press(mc, 0);
+                    t.wait = 20;
+                    return;
+                }
+                cachedChecked = true;
                 originalText = text(start);
                 originalItemLinks = itemLinks(start);
                 originalTitle = navTitle(start);
