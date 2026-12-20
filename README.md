@@ -50,6 +50,8 @@ gradlew build
 
 ## ライセンス
 
-未定です。
+Mod のコードは [MIT License](LICENSE) です。モッドパックへの同梱も自由です。
+
+Mod は llama.cpp（MIT License）とモデルを、プレイヤーの同意を得てからダウンロードします。jar には含みません。
 
 PLaMo 3 Translate のモデルには [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) が適用されます（Mod はダウンロード前に同意を求めます）。

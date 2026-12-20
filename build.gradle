@@ -1,4 +1,4 @@
 subprojects {
-    group = 'dev.ftbqtranslate'
+    group = 'dev.questquill'
     version = rootProject.property('mod_version')
 }

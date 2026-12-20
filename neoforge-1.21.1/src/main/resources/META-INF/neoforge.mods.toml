@@ -1,35 +1,34 @@
 modLoader = "javafml"
 loaderVersion = "[4,)"
-# TODO: choose a license before publishing
-license = "All Rights Reserved"
+license = "MIT"
 
 [[mods]]
-modId = "ftbqtranslate"
+modId = "questquill"
 version = "${mod_version}"
-displayName = "FTB Quest Translate"
+displayName = "Quest Quill"
 description = '''
 Translates FTB Quests text in the quest book with PLaMo 3 Translate, running locally.
 Press G in the quest book to translate the open quest.
 '''
 
 [[mixins]]
-config = "ftbqtranslate.mixins.json"
+config = "questquill.mixins.json"
 
-[[dependencies.ftbqtranslate]]
+[[dependencies.questquill]]
 modId = "neoforge"
 type = "required"
 versionRange = "[21.1.0,)"
 ordering = "NONE"
 side = "CLIENT"
 
-[[dependencies.ftbqtranslate]]
+[[dependencies.questquill]]
 modId = "minecraft"
 type = "required"
 versionRange = "[${minecraft_version},1.21.2)"
 ordering = "NONE"
 side = "CLIENT"
 
-[[dependencies.ftbqtranslate]]
+[[dependencies.questquill]]
 modId = "ftbquests"
 type = "required"
 versionRange = "[2101.1.0,)"

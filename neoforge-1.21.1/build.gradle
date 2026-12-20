@@ -4,7 +4,7 @@ plugins {
 }
 
 base {
-    archivesName = "ftbqtranslate-neoforge-${minecraft_version}"
+    archivesName = "questquill-neoforge-${minecraft_version}"
 }
 
 java {
@@ -47,19 +47,19 @@ neoForge {
             client()
             gameDirectory = project.file(findProperty('devtest.dir') ?: 'run/devtest')
             systemProperty 'forge.logging.console.level', 'info'
-            systemProperty 'ftbqtranslate.devtest', 'true'
+            systemProperty 'questquill.devtest', 'true'
             ['quests', 'count', 'label', 'script'].each { k ->
                 if (project.hasProperty("devtest.${k}")) {
-                    systemProperty "ftbqtranslate.devtest.${k}", project.property("devtest.${k}")
+                    systemProperty "questquill.devtest.${k}", project.property("devtest.${k}")
                 }
             }
             // keep the test's translation cache out of the shared folder
-            environment 'FTBQTRANSLATE_HOME', project.file(findProperty('devtest.home') ?: 'run/devtest-home').absolutePath
+            environment 'QUESTQUILL_HOME', project.file(findProperty('devtest.home') ?: 'run/devtest-home').absolutePath
         }
     }
 
     mods {
-        ftbqtranslate {
+        questquill {
             sourceSet sourceSets.main
             // core is shipped inside the mod jar (see jar below), so in dev it belongs to the mod too
             sourceSet coreMain
@@ -106,7 +106,7 @@ jar {
     from(coreMain.output)
     manifest {
         attributes(
-                'Implementation-Title': 'FTB Quest Translate',
+                'Implementation-Title': 'Quest Quill',
                 'Implementation-Version': project.version,
         )
     }
