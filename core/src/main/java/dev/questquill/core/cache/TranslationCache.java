@@ -152,30 +152,38 @@ public final class TranslationCache implements AutoCloseable {
 
     /** Writes pending entries now. Blocking. */
     public void flush() throws IOException {
-        List<String> batch;
         synchronized (pending) {
             flushScheduled = false;
             if (pending.isEmpty()) {
                 return;
             }
-            batch = new ArrayList<>(pending);
-            pending.clear();
         }
-        try {
-            append(batch);
-        } catch (IOException | RuntimeException e) {
-            // keep the lines for the next try (a file briefly locked by a virus scanner, say).
-            // A partly written batch is written again: the file allows a key twice, the last wins.
+        // the batch is taken under the file lock: a clear() cannot fall between taking and writing it
+        try (Lock ignored = lock()) {
+            List<String> batch;
             synchronized (pending) {
-                pending.addAll(0, batch);
+                if (pending.isEmpty()) {
+                    return;
+                }
+                batch = new ArrayList<>(pending);
+                pending.clear();
             }
-            throw e;
+            try {
+                append(batch);
+            } catch (IOException | RuntimeException e) {
+                // keep the lines for the next try (a file briefly locked by a virus scanner, say).
+                // A partly written batch is written again: the file allows a key twice, the last wins.
+                synchronized (pending) {
+                    pending.addAll(0, batch);
+                }
+                throw e;
+            }
         }
     }
 
+    /** Call holding {@link #lock()}. */
     private void append(List<String> batch) throws IOException {
-        try (Lock ignored = lock();
-             BufferedWriter w = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
+        try (BufferedWriter w = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
                      StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)) {
             if (endsWithoutNewline(file)) {
                 w.write('\n'); // a torn line from a crash must not swallow the next entry
@@ -208,6 +216,25 @@ public final class TranslationCache implements AutoCloseable {
                 scheduleFlush(FLUSH_DELAY_MS * 15);
             }
         }
+    }
+
+    /**
+     * Forgets every entry and empties the file. Blocking. Entries put afterwards are kept as
+     * usual (a translation that was still running when the player cleared).
+     *
+     * @return how many entries there were
+     */
+    public int clear() throws IOException {
+        int n;
+        try (Lock ignored = lock()) {
+            synchronized (pending) {
+                n = map.size();
+                map.clear();
+                pending.clear();
+            }
+            Files.write(file, new byte[0]);
+        }
+        return n;
     }
 
     /** Rewrites the file with one line per key. Blocking. */

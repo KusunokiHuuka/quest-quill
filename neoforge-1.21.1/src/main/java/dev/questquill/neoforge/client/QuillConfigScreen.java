@@ -8,20 +8,25 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.I18n;
 import net.minecraft.client.resources.language.LanguageInfo;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import org.jetbrains.annotations.Nullable;
 import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.config.ModConfig;
 import net.neoforged.neoforge.client.gui.ConfigurationScreen;
 import net.neoforged.neoforge.common.ModConfigSpec;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
@@ -30,6 +35,7 @@ import java.util.function.Supplier;
  * NeoForge's config screen with choices instead of text boxes where a value has a fixed set:
  * the target language (a list of the languages PLaMo supports, by name), the model size and the
  * GPU layers; enum values show a readable name ({@code questquill.configuration.<key>.<VALUE>}).
+ * The first screen also has a button that deletes the saved translations.
  */
 public final class QuillConfigScreen extends ConfigurationScreen.ConfigurationSectionScreen {
     /** Same as NeoForge's private constants. */
@@ -38,17 +44,62 @@ public final class QuillConfigScreen extends ConfigurationScreen.ConfigurationSe
     static final String AUTO = "auto";
     private static final List<Integer> GPU_LAYER_CHOICES = List.of(99, 24, 16, 8, 0);
 
-    public static Screen create(ModContainer mod, Screen parent) {
-        return new ConfigurationScreen(mod, parent, (screen, type, config, title) -> new QuillConfigScreen(screen, type, config, title));
+    /** Deletes the saved translations; completes on the render thread with how many there were. Only on the first screen. */
+    @Nullable
+    private final Supplier<CompletableFuture<Integer>> clearCache;
+    /** The clear button's text while it runs or after it ran; null: not pressed yet. */
+    @Nullable
+    private Component clearStatus;
+    private boolean clearing;
+
+    /** @param clearCache deletes the saved translations, see {@link #clearCache} */
+    public static Screen create(ModContainer mod, Screen parent, Supplier<CompletableFuture<Integer>> clearCache) {
+        return new ConfigurationScreen(mod, parent,
+                (screen, type, config, title) -> new QuillConfigScreen(screen, type, config, title, clearCache));
     }
 
-    private QuillConfigScreen(Screen parent, ModConfig.Type type, ModConfig config, Component title) {
+    private QuillConfigScreen(Screen parent, ModConfig.Type type, ModConfig config, Component title,
+                              Supplier<CompletableFuture<Integer>> clearCache) {
         super(parent, type, config, title);
+        this.clearCache = clearCache;
     }
 
     private QuillConfigScreen(Context parentContext, Screen parent, Map<String, Object> valueSpecs, String key,
                               Set<? extends UnmodifiableConfig.Entry> entries, Component title) {
         super(parentContext, parent, valueSpecs, key, entries, title);
+        this.clearCache = null;
+    }
+
+    @Override
+    protected Collection<? extends Element> createSyntheticValues() {
+        return clearCache == null ? List.of() : List.of(clearCacheButton());
+    }
+
+    /** "Delete all", asking first; then says how many were deleted. */
+    private Element clearCacheButton() {
+        Component tooltip = Component.translatable("questquill.configuration.clearCache.tooltip");
+        Button button = Button.builder(clearStatus != null ? clearStatus : Component.translatable("questquill.configuration.clearCache.button"),
+                        b -> minecraft.setScreen(new ConfirmScreen(yes -> {
+                            if (yes) {
+                                clearing = true;
+                                clearStatus = Component.translatable("questquill.configuration.clearCache.working");
+                                clearCache.get().whenComplete((n, err) -> minecraft.execute(() -> {
+                                    clearing = false;
+                                    clearStatus = err == null
+                                            ? Component.translatable("questquill.configuration.clearCache.done", n)
+                                            : Component.translatable("questquill.configuration.clearCache.failed");
+                                    rebuild();
+                                }));
+                            }
+                            minecraft.setScreen(this);
+                        }, Component.translatable("questquill.clear_cache.title"),
+                                Component.translatable("questquill.clear_cache.body"),
+                                Component.translatable("questquill.clear_cache.confirm"), CommonComponents.GUI_CANCEL)))
+                .tooltip(Tooltip.create(tooltip))
+                .width(Button.DEFAULT_WIDTH)
+                .build();
+        button.active = !clearing;
+        return new Element(Component.translatable("questquill.configuration.clearCache"), tooltip, button, false);
     }
 
     @Override

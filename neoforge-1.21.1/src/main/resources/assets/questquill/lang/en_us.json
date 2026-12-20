@@ -95,5 +95,14 @@
   "questquill.configuration.serverApi.LLAMA_SERVER": "llama-server",
   "questquill.configuration.serverApi.OPENAI": "OpenAI compatible",
   "questquill.configuration.serverUrl": "Server URL",
-  "questquill.configuration.serverModel": "Model name (OpenAI API)"
+  "questquill.configuration.serverModel": "Model name (OpenAI API)",
+  "questquill.configuration.clearCache": "Saved translations",
+  "questquill.configuration.clearCache.tooltip": "Deletes every translation saved in this modpack. The downloaded model is kept.",
+  "questquill.configuration.clearCache.button": "Delete all",
+  "questquill.configuration.clearCache.working": "Deleting...",
+  "questquill.configuration.clearCache.done": "Deleted (%s)",
+  "questquill.configuration.clearCache.failed": "Could not delete (see the log)",
+  "questquill.clear_cache.title": "Delete all saved translations?",
+  "questquill.clear_cache.body": "Every translation saved in this modpack is deleted. Quests and guides show the original text until you translate them again with G. The downloaded model is kept.",
+  "questquill.clear_cache.confirm": "Delete"
 }

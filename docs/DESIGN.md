@@ -102,7 +102,10 @@ source line. Not keyed by quest id, so pack updates re-translate only changed li
 append-only JSONL in the instance (`questquill/cache/translations.jsonl`), last write wins,
 compacted when it grows 1.5x past its entries. A lock file serializes writers (two games
 started from one instance); a torn last line from a crash is skipped and never swallows the next append. The
-glossary is not in the key; a forced re-translation (`Ctrl+G`) overwrites an entry.
+glossary is not in the key; a forced re-translation (`Ctrl+G`) overwrites an entry. The
+settings screen's first page has "Saved translations: Delete all" (after a confirmation): it
+empties the map and the file under the file lock, so a batch being flushed cannot come back,
+then resets what is shown as a config change does. Translations still running are kept.
 
 **Glossary.** From all mods' `en_us`/`ja_jp`: only `item. block. fluid. entity. effect.
 enchantment. biome.` keys, no tooltips or descriptions, 3–48 chars, target not ASCII, most common
