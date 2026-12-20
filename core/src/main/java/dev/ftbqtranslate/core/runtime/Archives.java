@@ -82,7 +82,9 @@ public final class Archives {
                     }
                     case 'g' -> skip(in, size);
                     case '5' -> {
-                        Files.createDirectories(resolve(dest, name));
+                        if (!isRoot(name)) { // "./" in archives made with tar -C dir .
+                            Files.createDirectories(resolve(dest, name));
+                        }
                         skip(in, size);
                     }
                     case '2' -> {
@@ -120,6 +122,14 @@ public final class Archives {
                 }
             }
         }
+    }
+
+    private static boolean isRoot(String entry) {
+        String clean = entry.replace('\\', '/');
+        while (clean.startsWith("./")) {
+            clean = clean.substring(2);
+        }
+        return clean.isEmpty() || clean.equals(".");
     }
 
     private static Path resolve(Path dest, String entry) throws IOException {

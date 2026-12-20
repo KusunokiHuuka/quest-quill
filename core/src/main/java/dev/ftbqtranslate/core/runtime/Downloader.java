@@ -38,7 +38,8 @@ public final class Downloader {
 
     private final HttpClient client;
     private final Duration stallTimeout;
-    private final ScheduledExecutorService watchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+    /** One thread for every downloader: a new one is made each time the player changes the model. */
+    private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "ftbqtranslate-download-watchdog");
         t.setDaemon(true);
         return t;
@@ -49,11 +50,14 @@ public final class Downloader {
         this.stallTimeout = stallTimeout;
     }
 
+    private static final HttpClient SHARED = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
+            .connectTimeout(Duration.ofSeconds(20))
+            .build();
+
+    /** Shared: one client (and its threads) however often downloaders are made. */
     public static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(20))
-                .build();
+        return SHARED;
     }
 
     /**
@@ -92,7 +96,11 @@ public final class Downloader {
         if (last != null) {
             throw last;
         }
-        Files.move(part, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        try {
+            Files.move(part, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+            Files.move(part, target, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private void fetch(Artifact a, Path part, Progress progress, BooleanSupplier cancelled) throws IOException {
@@ -156,7 +164,7 @@ public final class Downloader {
     private void copy(InputStream body, Path part, boolean append, MessageDigest md, long start, long total,
                       Progress progress, BooleanSupplier cancelled) throws IOException {
         AtomicLong lastProgress = new AtomicLong(System.nanoTime());
-        ScheduledFuture<?> dog = watchdog.scheduleAtFixedRate(() -> {
+        ScheduledFuture<?> dog = WATCHDOG.scheduleAtFixedRate(() -> {
             if (System.nanoTime() - lastProgress.get() > stallTimeout.toNanos() || cancelled.getAsBoolean()) {
                 try {
                     body.close();

@@ -151,10 +151,15 @@ public final class RuntimeInstaller {
             try (Writer w = Files.newBufferedWriter(tmp.resolve(MARKER), StandardCharsets.UTF_8)) {
                 p.store(w, "ftbqtranslate: installed llama.cpp " + RuntimeCatalog.BUILD);
             }
+            // only reached when the folder does not verify (installedServer was empty): nothing to keep
             if (Files.exists(dir)) {
                 deleteTree(dir);
             }
-            Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
+            try {
+                Files.move(tmp, dir, StandardCopyOption.ATOMIC_MOVE);
+            } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                Files.move(tmp, dir);
+            }
         } catch (IOException | RuntimeException e) {
             try {
                 deleteTree(tmp);

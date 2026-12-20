@@ -28,11 +28,14 @@ abstract class HttpJsonBackend implements TranslationBackend {
 
     /** A client suitable for talking to a server on localhost. */
     public static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(5))
-                .version(HttpClient.Version.HTTP_1_1)
-                .build();
+        return SHARED;
     }
+
+    /** Shared: backends are made anew whenever the settings change. */
+    private static final HttpClient SHARED = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(5))
+            .version(HttpClient.Version.HTTP_1_1)
+            .build();
 
     protected final CompletableFuture<JsonObject> post(String path, JsonObject body) {
         HttpRequest req = HttpRequest.newBuilder(baseUri.resolve(path))

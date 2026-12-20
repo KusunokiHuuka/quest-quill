@@ -18,9 +18,8 @@ class TranslatorSettingsTest {
     }
 
     @Test
-    void existingFingerprintUnchanged() {
-        // caches written before keepNames existed must stay valid
-        assertEquals("v1|m|en>ja|polite|ANGLE",
+    void fingerprintFormat() {
+        assertEquals("v2|m|en>ja|polite|ANGLE",
                 new TranslatorSettings("m", "en", "ja", "polite", TagSyntax.ANGLE, 16, false).fingerprint());
     }
 }

@@ -27,12 +27,6 @@ public final class TranslateConfig {
         PLAIN
     }
 
-    public enum ItemNames {
-        /** As the game shows them: English names stay English while the game runs in English. */
-        GAME,
-        /** In the translation language, from the mods' own language files. */
-        TRANSLATED
-    }
 
     private static final List<String> MODEL_SIZES = ModelCatalog.SIZES;
 
@@ -42,7 +36,7 @@ public final class TranslateConfig {
     public static final ModConfigSpec.ConfigValue<String> TARGET_LANGUAGE;
     public static final ModConfigSpec.BooleanValue AUTO_SHOW_CACHED;
     public static final ModConfigSpec.EnumValue<Form> FORM;
-    public static final ModConfigSpec.EnumValue<ItemNames> ITEM_NAMES;
+    public static final ModConfigSpec.BooleanValue TRANSLATE_ITEM_NAMES;
     public static final ModConfigSpec.EnumValue<Mode> MODE;
     public static final ModConfigSpec.ConfigValue<String> MODEL;
     public static final ModConfigSpec.EnumValue<Accelerator> ACCELERATOR;
@@ -78,13 +72,15 @@ public final class TranslateConfig {
         FORM = b.comment("Japanese only: POLITE (desu/masu) or PLAIN.")
                 .translation("ftbqtranslate.configuration.form")
                 .defineEnum("form", Form.POLITE);
-        ITEM_NAMES = b.comment(
+        TRANSLATE_ITEM_NAMES = b.comment(
                         "Item, block and other names in translated text.",
-                        "GAME: as the game shows them, so they match JEI and tooltips (English names when the",
-                        "      game runs in English and targetLanguage is another language).",
-                        "TRANSLATED: in the translation language, from the mods' own language files.")
-                .translation("ftbqtranslate.configuration.itemNames")
-                .defineEnum("itemNames", ItemNames.GAME);
+                        "true: the translation language's official names, from the mods' own language files",
+                        "      (Furnace -> かまど).",
+                        "false: names stay exactly as in the quest text (Furnace), e.g. to match JEI while",
+                        "       the game runs in English.",
+                        "Either way the name is put in after translation, so the model cannot mistranslate it.")
+                .translation("ftbqtranslate.configuration.translateItemNames")
+                .define("translateItemNames", true);
         b.pop();
 
         b.push("engine");

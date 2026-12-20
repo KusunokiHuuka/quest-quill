@@ -126,21 +126,27 @@ public final class TranslationCache implements AutoCloseable {
     }
 
     public void put(String key, String value, Quality quality) {
-        if (closed) {
-            return;
-        }
-        map.put(key, new Entry(value, quality));
         JsonObject o = new JsonObject();
         o.addProperty("k", key);
         o.addProperty("v", value);
         o.addProperty("q", quality.code);
         o.addProperty("t", Instant.now().getEpochSecond());
         synchronized (pending) {
-            pending.add(o.toString());
-            if (!flushScheduled) {
-                flushScheduled = true;
-                writer.schedule(this::flushQuietly, FLUSH_DELAY_MS, TimeUnit.MILLISECONDS);
+            // checked under the same lock close() sets it with: the writer is never used after shutdown
+            if (closed) {
+                return;
             }
+            map.put(key, new Entry(value, quality));
+            pending.add(o.toString());
+            scheduleFlush(FLUSH_DELAY_MS);
+        }
+    }
+
+    /** Call holding {@code pending}. */
+    private void scheduleFlush(long delayMs) {
+        if (!flushScheduled && !closed) {
+            flushScheduled = true;
+            writer.schedule(this::flushQuietly, delayMs, TimeUnit.MILLISECONDS);
         }
     }
 
@@ -155,6 +161,19 @@ public final class TranslationCache implements AutoCloseable {
             batch = new ArrayList<>(pending);
             pending.clear();
         }
+        try {
+            append(batch);
+        } catch (IOException | RuntimeException e) {
+            // keep the lines for the next try (a file briefly locked by a virus scanner, say).
+            // A partly written batch is written again: the file allows a key twice, the last wins.
+            synchronized (pending) {
+                pending.addAll(0, batch);
+            }
+            throw e;
+        }
+    }
+
+    private void append(List<String> batch) throws IOException {
         try (Lock ignored = lock();
              BufferedWriter w = Files.newBufferedWriter(file, StandardCharsets.UTF_8,
                      StandardOpenOption.CREATE, StandardOpenOption.APPEND, StandardOpenOption.WRITE)) {
@@ -183,8 +202,11 @@ public final class TranslationCache implements AutoCloseable {
     private void flushQuietly() {
         try {
             flush();
-        } catch (IOException e) {
-            LOG.log(Level.WARNING, "could not write translation cache " + file, e);
+        } catch (IOException | RuntimeException e) {
+            LOG.log(Level.WARNING, "could not write translation cache " + file + "; retrying", e);
+            synchronized (pending) {
+                scheduleFlush(FLUSH_DELAY_MS * 15);
+            }
         }
     }
 
@@ -250,10 +272,12 @@ public final class TranslationCache implements AutoCloseable {
     /** Flushes and stops the writer thread. */
     @Override
     public void close() {
-        if (closed) {
-            return;
+        synchronized (pending) {
+            if (closed) {
+                return;
+            }
+            closed = true;
         }
-        closed = true;
         writer.shutdown();
         try {
             writer.awaitTermination(5, TimeUnit.SECONDS);

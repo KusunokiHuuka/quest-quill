@@ -21,7 +21,8 @@
   "ftbqtranslate.configuration.targetLanguage.tooltip": "auto = the game language. Any of PLaMo 3 Translate's 53 languages (ko_kr, fr_fr, ...) lets you read quests in a language other than the game's",
   "ftbqtranslate.configuration.autoShowCached": "Show cached translations automatically",
   "ftbqtranslate.configuration.autoShowCached.tooltip": "On: quests translated before open translated; G switches to the original. Off: press G on each quest.",
-  "ftbqtranslate.configuration.form": "Japanese style",
+  "ftbqtranslate.configuration.form": "Japanese tone (polite / plain)",
+  "ftbqtranslate.configuration.form.tooltip": "Only when translating into Japanese. POLITE: desu/masu (します). PLAIN: da/dearu (する)",
   "ftbqtranslate.configuration.model": "Model size",
   "ftbqtranslate.configuration.serverApi": "Server API",
   "ftbqtranslate.configuration.serverUrl": "Server URL",
@@ -59,7 +60,7 @@
   "ftbqtranslate.msg.retranslating": "Translating again...",
   "ftbqtranslate.msg.overrides_loaded": "Loaded %s overrides from %s",
   "ftbqtranslate.error.overrides": "Cannot read %s: %s",
-  "ftbqtranslate.configuration.itemNames": "Item names",
-  "ftbqtranslate.configuration.itemNames.tooltip": "GAME: as the game shows them (English while the game runs in English, matching JEI). TRANSLATED: in the translation language",
-  "ftbqtranslate.error.unsupported_language": "PLaMo 3 Translate does not support %s (languages: see targetLanguage in the config)"
+  "ftbqtranslate.error.unsupported_language": "PLaMo 3 Translate does not support %s (languages: see targetLanguage in the config)",
+  "ftbqtranslate.configuration.translateItemNames": "Translate item names",
+  "ftbqtranslate.configuration.translateItemNames.tooltip": "On: the translation language's official names (Furnace → かまど). Off: names stay as in the quest text, e.g. to match JEI in an English game. Either way names are put in after translation, so they are never mistranslated"
 }

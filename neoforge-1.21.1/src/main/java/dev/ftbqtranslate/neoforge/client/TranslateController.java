@@ -99,7 +99,13 @@ public final class TranslateController {
     private int preparing;
     private int total;
     private int done;
-    private int failed;
+    /** Groups (a quest id or a chapter) that had a failure: the first one cancels the rest of the group. */
+    private final Set<Object> failedGroups = new HashSet<>();
+    /**
+     * Bumped when logging out or changing the config: callbacks of work started before then no
+     * longer touch the counters, which were reset.
+     */
+    private int epoch;
     private Component notice;
     private long noticeUntil;
     private Component error;
@@ -266,7 +272,7 @@ public final class TranslateController {
         if (total > 0 && total == done) {
             total = 0;
             done = 0;
-            failed = 0;
+            failedGroups.clear();
         }
     }
 
@@ -274,18 +280,29 @@ public final class TranslateController {
         requestedTables.clear();
         tableRequestPending = false;
         QuestTextHook.resetStates();
+        resetProgress();
+    }
+
+    /**
+     * Cancels running chapters and forgets all progress. Work already sent may still finish (and
+     * fill the cache); its callbacks are ignored ({@link #epoch}).
+     */
+    private void resetProgress() {
         for (long id : runningChapters) {
             service.cancel(new ChapterGroup(id));
         }
         runningChapters.clear();
+        epoch++;
+        preparing = 0;
         total = 0;
         done = 0;
-        failed = 0;
+        failedGroups.clear();
     }
 
     /** Config saved (file edited or config screen): new settings apply to every quest. */
     public void onConfigChanged() {
         QuestTextHook.resetStates();
+        resetProgress();
         dirtyAll = true;
         requestedTables.clear();
         if (ClientQuestFile.exists() && questScreen(Minecraft.getInstance().screen) != null) {
@@ -335,8 +352,14 @@ public final class TranslateController {
             return;
         }
         boolean missing = anyMissing(fields, qt.lineTranslator());
-        DisplayState.KeyAction action = QuestTextHook.state(questId)
-                .onKey(TranslateConfig.AUTO_SHOW_CACHED.get(), missing);
+        DisplayState current = QuestTextHook.state(questId);
+        if (current == DisplayState.DEFAULT && fields.stream().allMatch(f -> f.official)
+                && langs.targetLocale().equals(Minecraft.getInstance().options.languageCode)) {
+            // FTB already shows the pack's own translation (the game runs in the target language),
+            // whatever autoShowCached says: the first press must show the original
+            current = DisplayState.TRANSLATED;
+        }
+        DisplayState.KeyAction action = current.onKey(TranslateConfig.AUTO_SHOW_CACHED.get(), missing);
         if (action.translateMissing() && !engineReady(retry)) {
             return;
         }
@@ -564,8 +587,14 @@ public final class TranslateController {
     private CompletableFuture<Void> submit(QuestTextHook.Langs langs, List<Field> fields, QuestTextTranslator qt,
                                            Object group, Priority priority, boolean force) {
         CompletableFuture<Void> all = new CompletableFuture<>();
+        int myEpoch = epoch;
         preparing++;
+        failedGroups.remove(group);
         service.prepareGlossary(langs).whenComplete((g, gErr) -> Minecraft.getInstance().execute(() -> {
+            if (myEpoch != epoch) {
+                all.complete(null); // logged out or the config changed meanwhile
+                return;
+            }
             preparing--;
             if (gErr != null) {
                 LOG.warn("Translating without the name glossary", gErr);
@@ -574,7 +603,7 @@ public final class TranslateController {
                 all.complete(null); // cancelled while the glossary was being built
                 return;
             }
-            List<CompletableFuture<?>> pending = send(fields, qt, group, priority, force);
+            List<CompletableFuture<?>> pending = send(fields, qt, group, priority, force, myEpoch);
             CompletableFuture.allOf(pending.toArray(CompletableFuture[]::new)).whenComplete((v, err) -> {
                 if (err != null) {
                     all.completeExceptionally(err);
@@ -587,7 +616,7 @@ public final class TranslateController {
     }
 
     private List<CompletableFuture<?>> send(List<Field> fields, QuestTextTranslator qt, Object group, Priority priority,
-                                            boolean force) {
+                                            boolean force, int myEpoch) {
         List<CompletableFuture<?>> pending = new ArrayList<>();
         for (Field f : fields) {
             if (f.official) {
@@ -604,8 +633,11 @@ public final class TranslateController {
                 total++;
                 pending.add(fut);
                 fut.whenComplete((r, err) -> Minecraft.getInstance().execute(() -> {
-                    done++;
                     dirtyObjects.add(owner);
+                    if (myEpoch != epoch) {
+                        return; // counted before a reset
+                    }
+                    done++;
                     if (err != null) {
                         onFailure(group, err);
                     }
@@ -620,8 +652,7 @@ public final class TranslateController {
         if (e instanceof CancellationException) {
             return;
         }
-        failed++;
-        if (failed == 1) {
+        if (failedGroups.add(group)) {
             LOG.warn("Translation failed", e);
             // the server is likely down: drop what is still queued instead of failing one by one
             service.cancel(group);

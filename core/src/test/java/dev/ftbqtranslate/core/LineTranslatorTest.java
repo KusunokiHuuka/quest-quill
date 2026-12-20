@@ -228,4 +228,19 @@ class LineTranslatorTest {
         assertEquals(Outcome.ORIGINAL, r.outcome());
         assertTrue(t.cached("Smelt &airon&r.").isEmpty());
     }
+
+    @Test
+    void itemNamesComeOutExactlyInBothModes() throws Exception {
+        GlossaryIndex g = GlossaryIndex.build(Map.of("block.minecraft.furnace", "Furnace"), Map.of("block.minecraft.furnace", "かまど"),
+                GlossaryIndex::isNameKey, "ja");
+        // the model calls it 炉; the official name (or the English one) must win
+        FakeBackend b = new FakeBackend(s -> s.replace("Smelt iron in a ", "鉄を").replace("Furnace", "炉").replace(".", "で製錬する。")
+                .replace("<1>炉</1>で製錬する。", "<1>炉</1>で製錬する。"));
+        LineTranslator on = translator(b, g, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 16, false));
+        assertEquals("鉄をかまどで製錬する。", run(on, "Smelt iron in a Furnace.").text());
+        tearDown();
+        GlossaryIndex id = GlossaryIndex.buildIdentity(Map.of("block.minecraft.furnace", "Furnace"), GlossaryIndex::isNameKey);
+        LineTranslator off = translator(b, id, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 16, true));
+        assertEquals("鉄をFurnaceで製錬する。", run(off, "Smelt iron in a Furnace.").text());
+    }
 }

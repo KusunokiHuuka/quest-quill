@@ -29,6 +29,14 @@ import java.util.logging.Logger;
 public final class ManagedServerBackend implements TranslationBackend, AutoCloseable {
     private static final Logger LOG = Logger.getLogger(ManagedServerBackend.class.getName());
     private static final Duration RETRY_AFTER_FAILURE = Duration.ofSeconds(10);
+    private static final Duration WAIT_FOR_PREVIOUS = Duration.ofSeconds(90);
+
+    /**
+     * Completes when every closed backend's server is gone. A new backend (the player changed the
+     * model) waits for it before starting, so two servers never hold VRAM or the log at once, even
+     * when the old one was closed halfway through its download or start.
+     */
+    private static CompletableFuture<Void> previousShutdown = CompletableFuture.completedFuture(null);
 
     public enum Phase { STOPPED, DOWNLOADING, VERIFYING, EXTRACTING, STARTING, READY, FAILED }
 
@@ -184,6 +192,10 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
             throw new ConsentRequiredException(bytes);
         }
         try {
+            awaitPreviousShutdown();
+            if (closed) {
+                throw new BackendException("translation engine is shut down");
+            }
             if (bytes > 0) {
                 checkDiskSpace(bytes);
             }
@@ -204,15 +216,15 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
             LlamaServerProcess process = LlamaServerProcess.start(exe, model, o, log, config.startTimeout(), () -> closed);
             registry.register(process.pid());
             LlamaServerBackend backend = new LlamaServerBackend(process.baseUri(), LlamaServerBackend.defaultClient());
-            warmUp(backend);
-            lastUsed = System.nanoTime();
-            status = new Status(Phase.READY, config.model().fileName(), 0, 0);
-            LOG.info("llama-server ready at " + process.baseUri() + " (pid " + process.pid() + ")");
+            warmUp(backend, () -> closed);
             if (closed) {
                 process.close();
                 registry.unregister();
                 throw new BackendException("translation engine is shut down");
             }
+            lastUsed = System.nanoTime();
+            status = new Status(Phase.READY, config.model().fileName(), 0, 0);
+            LOG.info("llama-server ready at " + process.baseUri() + " (pid " + process.pid() + ")");
             return new Ready(process, backend);
         } catch (IOException e) {
             throw new BackendException("could not start the translation engine: " + e.getMessage(), e);
@@ -230,11 +242,44 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
         }
     }
 
-    /** The first request after start compiles GPU shaders; do it before the player waits on it. */
-    private static void warmUp(LlamaServerBackend backend) {
-        String prompt = PfmlPrompt.build("Hello.", "en", "ja", null, null, List.of());
+    private static void awaitPreviousShutdown() {
+        CompletableFuture<Void> previous;
+        synchronized (ManagedServerBackend.class) {
+            previous = previousShutdown;
+        }
+        if (previous.isDone()) {
+            return;
+        }
         try {
-            backend.complete(prompt, new GenerationOptions(4, 0)).get(60, TimeUnit.SECONDS);
+            previous.get(WAIT_FOR_PREVIOUS.toSeconds(), TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BackendException("interrupted while the previous server stopped");
+        } catch (Exception e) {
+            LOG.log(Level.WARNING, "the previous llama-server did not stop in time; starting anyway", e);
+        }
+    }
+
+    /**
+     * The first request after start compiles GPU shaders; do it before the player waits on it.
+     * Gives up as soon as the backend is closed (at most 60 s otherwise).
+     */
+    private static void warmUp(LlamaServerBackend backend, BooleanSupplier cancelled) {
+        String prompt = PfmlPrompt.build("Hello.", "en", "ja", null, null, List.of());
+        CompletableFuture<String> f = backend.complete(prompt, new GenerationOptions(4, 0));
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        try {
+            while (!cancelled.getAsBoolean() && System.nanoTime() < deadline) {
+                try {
+                    f.get(500, TimeUnit.MILLISECONDS);
+                    return;
+                } catch (java.util.concurrent.TimeoutException ignored) {
+                    // check for close, then wait on
+                }
+            }
+            f.cancel(true);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         } catch (Exception e) {
             LOG.log(Level.FINE, "warm-up request failed", e);
         }
@@ -265,17 +310,31 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
         status = Status.STOPPED;
     }
 
-    /** Stops the server. Safe to call more than once. */
+    /**
+     * Stops the server. Safe to call more than once. A server still downloading or starting stops
+     * by itself once it sees the close; the next backend waits for that ({@link #previousShutdown}).
+     */
     @Override
     public void close() {
+        if (closed) {
+            return;
+        }
         closed = true;
         idleTimer.shutdownNow();
         CompletableFuture<Ready> f;
         synchronized (this) {
             f = ready;
         }
-        if (f != null && f.isDone() && !f.isCompletedExceptionally()) {
-            stop(f.join());
+        CompletableFuture<Void> gone = f == null
+                ? CompletableFuture.completedFuture(null)
+                : f.handle((r, err) -> {
+                    if (r != null) {
+                        stop(r);
+                    }
+                    return null;
+                });
+        synchronized (ManagedServerBackend.class) {
+            previousShutdown = CompletableFuture.allOf(previousShutdown, gone);
         }
         starter.shutdown();
     }

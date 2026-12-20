@@ -11,7 +11,6 @@ import dev.ftbqtranslate.core.engine.OpenAiChatBackend;
 import dev.ftbqtranslate.core.engine.TranslationBackend;
 import dev.ftbqtranslate.core.glossary.GlossaryIndex;
 import dev.ftbqtranslate.core.markup.TagSyntax;
-import dev.ftbqtranslate.core.prompt.LanguageCodes;
 import dev.ftbqtranslate.core.prompt.Languages;
 import dev.ftbqtranslate.core.runtime.Artifact;
 import dev.ftbqtranslate.core.runtime.Consent;
@@ -25,7 +24,6 @@ import dev.ftbqtranslate.core.runtime.RuntimeInstaller;
 import dev.ftbqtranslate.core.runtime.ServerRegistry;
 import dev.ftbqtranslate.core.schedule.TranslationScheduler;
 import dev.ftbqtranslate.neoforge.TranslateConfig;
-import net.minecraft.client.Minecraft;
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
@@ -192,13 +190,9 @@ public final class TranslatorService {
         glossaries.invalidate();
     }
 
-    /**
-     * {@code itemNames = GAME} with the game in the quest's own language (English, usually) and a
-     * different target: names stay as the game shows them.
-     */
+    /** {@code translateItemNames = false}: names stay as written in the quest text. */
     static boolean keepNames(QuestTextHook.Langs langs) {
-        return TranslateConfig.ITEM_NAMES.get() == TranslateConfig.ItemNames.GAME
-                && LanguageCodes.fromMinecraft(Minecraft.getInstance().options.languageCode).equals(langs.sourceLang());
+        return !TranslateConfig.TRANSLATE_ITEM_NAMES.get();
     }
 
     private static GlossaryLoader.Spec glossarySpec(QuestTextHook.Langs langs, boolean keepNames) {

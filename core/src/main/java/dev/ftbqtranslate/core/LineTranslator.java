@@ -9,6 +9,7 @@ import dev.ftbqtranslate.core.glossary.GlossaryIndex;
 import dev.ftbqtranslate.core.markup.MarkedLine;
 import dev.ftbqtranslate.core.markup.Markup;
 import dev.ftbqtranslate.core.markup.MarkupException;
+import dev.ftbqtranslate.core.markup.NameGuard;
 import dev.ftbqtranslate.core.prompt.GlossaryEntry;
 import dev.ftbqtranslate.core.prompt.Languages;
 import dev.ftbqtranslate.core.prompt.PfmlPrompt;
@@ -28,7 +29,8 @@ import java.util.function.Supplier;
  * Translates one FTB Quests line: classify, check the cache, build the prompt, call the model,
  * check the tags and rebuild, falling back step by step:
  * <ol>
- *   <li>translate with tags, all tags required;</li>
+ *   <li>translate with tags, all tags required; glossary names are wrapped in tags of their own
+ *       and put back exactly ({@link NameGuard});</li>
  *   <li>retry once with a little sampling, dropped styled tags tolerated;</li>
  *   <li>translate the text without styled tags; the line loses its inner styling
  *       ({@link Outcome#STRIPPED});</li>
@@ -155,30 +157,49 @@ public final class LineTranslator {
                 ? glossary.get().match(marked.plainText(), settings.glossaryLimit())
                 : List.of();
         String sourceLang = promptSourceLang(marked.plainText());
-        String prompt = prompt(marked.source(), sourceLang, context, terms);
+        // names in their own tags, restored exactly afterwards (kept, or the official target name)
+        NameGuard names = NameGuard.wrap(marked.source(), terms, settings.keepNames(), settings.tagSyntax(),
+                marked.styledCount() + marked.atomCount() + 1);
+        String prompt = prompt(names.source(), sourceLang, context, terms);
         int len = marked.source().length();
 
         return call(prompt, len, 0, priority, group)
                 .thenCompose(out -> {
-                    Optional<String> ok = rebuild(marked, out, true);
+                    Optional<String> ok = names.restore(out, true).flatMap(o -> rebuild(marked, o, true));
                     if (ok.isPresent()) {
                         return done(ok.get(), Outcome.TRANSLATED);
                     }
                     return call(prompt, len, RETRY_TEMPERATURE, priority, group).thenCompose(out2 -> {
-                        Optional<String> ok2 = rebuild(marked, out2, false);
+                        Optional<String> ok2 = names.restore(out2, false).flatMap(o -> rebuild(marked, o, false));
                         if (ok2.isPresent()) {
                             return done(ok2.get(), Outcome.TRANSLATED);
                         }
-                        if (marked.styledCount() == 0) {
-                            return done(line, Outcome.ORIGINAL);
+                        if (names.count() == 0) {
+                            return stripped(marked, line, sourceLang, context, terms, priority, group);
                         }
-                        String stripped = prompt(marked.strippedSource(), sourceLang, context, terms);
-                        return call(stripped, marked.strippedSource().length(), 0, priority, group)
-                                .thenApply(out3 -> rebuildStripped(marked, out3)
-                                        .map(s -> new Result(s, Outcome.STRIPPED))
-                                        .orElseGet(() -> new Result(line, Outcome.ORIGINAL)));
+                        // the name tags may be what got in the way: once more without them, styling kept
+                        String plain = prompt(marked.source(), sourceLang, context, terms);
+                        return call(plain, len, 0, priority, group).thenCompose(out3 -> {
+                            Optional<String> ok3 = rebuild(marked, out3, false);
+                            return ok3.isPresent()
+                                    ? done(ok3.get(), Outcome.TRANSLATED)
+                                    : stripped(marked, line, sourceLang, context, terms, priority, group);
+                        });
                     });
                 });
+    }
+
+    /** Last resort: the text without its inner styling; the original line if even that fails. */
+    private CompletableFuture<Result> stripped(MarkedLine marked, String line, String sourceLang, String context,
+                                               List<GlossaryEntry> terms, Priority priority, Object group) {
+        if (marked.styledCount() == 0) {
+            return done(line, Outcome.ORIGINAL);
+        }
+        String stripped = prompt(marked.strippedSource(), sourceLang, context, terms);
+        return call(stripped, marked.strippedSource().length(), 0, priority, group)
+                .thenApply(out -> rebuildStripped(marked, out)
+                        .map(s -> new Result(s, Outcome.STRIPPED))
+                        .orElseGet(() -> new Result(line, Outcome.ORIGINAL)));
     }
 
     private String prompt(String input, String sourceLang, String context, List<GlossaryEntry> terms) {
