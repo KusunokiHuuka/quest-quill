@@ -139,7 +139,8 @@ public final class TranslatorService {
         }
         boolean keepNames = keepNames(langs);
         TranslatorSettings settings = new TranslatorSettings(TranslateConfig.modelId(), langs.sourceLang(), langs.targetLang(),
-                TranslateConfig.FORM.get().name().toLowerCase(Locale.ROOT), TagSyntax.ANGLE, GLOSSARY_LIMIT, keepNames);
+                TranslateConfig.FORM.get().name().toLowerCase(Locale.ROOT), TagSyntax.ANGLE, GLOSSARY_LIMIT, keepNames,
+                TranslateConfig.TRANSLATE_MOD_NAMES.get());
         GlossaryLoader.Spec spec = glossarySpec(langs, keepNames);
         String backendKey = backendKey(langs.targetLang());
         Built b = built;
@@ -202,8 +203,9 @@ public final class TranslatorService {
     }
 
     private static GlossaryLoader.Spec glossarySpec(QuestTextHook.Langs langs, boolean keepNames) {
-        return keepNames ? GlossaryLoader.Spec.identity(langs.sourceLocale())
-                : new GlossaryLoader.Spec(langs.sourceLocale(), langs.targetLocale(), false);
+        boolean keepModNames = !TranslateConfig.TRANSLATE_MOD_NAMES.get();
+        return keepNames ? GlossaryLoader.Spec.identity(langs.sourceLocale(), keepModNames)
+                : new GlossaryLoader.Spec(langs.sourceLocale(), langs.targetLocale(), false, keepModNames);
     }
 
     /** Changes when the backend has to be recreated (for the managed server: restarted). */

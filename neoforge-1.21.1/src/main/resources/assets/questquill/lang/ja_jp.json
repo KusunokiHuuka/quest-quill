@@ -56,6 +56,8 @@
   "questquill.configuration.translateItemNames.ON": "オン",
   "questquill.configuration.translateItemNames.OFF": "オフ",
   "questquill.configuration.translateItemNames.tooltip": "オン: 翻訳先言語の正式名に変換します (Furnace → かまど)。オフ: 原文の名前をそのまま残します (英語 UI で JEI と揃えたい場合など)。自動: ゲームの言語がクエストの原文と同じならオフ、違えばオン。",
+  "questquill.configuration.translateModNames": "MOD 名を翻訳",
+  "questquill.configuration.translateModNames.tooltip": "オフ: MOD 名を原文のまま残します (Modern Industrialization)。オン: MOD 名も翻訳します。MOD 名には公式の訳がないため、訳し方は一定しません。",
   "questquill.configuration.engine": "翻訳エンジン",
   "questquill.configuration.engine.button": "翻訳エンジン...",
   "questquill.configuration.mode": "動作モード",

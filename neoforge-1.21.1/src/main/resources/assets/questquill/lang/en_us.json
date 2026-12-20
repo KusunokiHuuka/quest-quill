@@ -56,6 +56,8 @@
   "questquill.configuration.translateItemNames.ON": "On",
   "questquill.configuration.translateItemNames.OFF": "Off",
   "questquill.configuration.translateItemNames.tooltip": "On: use official names in the target language (Furnace → かまど). Off: keep original names from the quest text (e.g. to match JEI in an English UI). Auto: off when the game language matches the quest text, on otherwise.",
+  "questquill.configuration.translateModNames": "Translate mod names",
+  "questquill.configuration.translateModNames.tooltip": "Off: keep mod names as written (Modern Industrialization). On: let the translator translate them too; mods have no official translated names, so results vary.",
   "questquill.configuration.engine": "Translation engine",
   "questquill.configuration.engine.button": "Translation engine...",
   "questquill.configuration.mode": "Mode",
