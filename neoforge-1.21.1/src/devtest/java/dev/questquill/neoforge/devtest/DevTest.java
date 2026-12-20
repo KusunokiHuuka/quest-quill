@@ -321,7 +321,8 @@ public final class DevTest {
         switch (step) {
             case 0 -> {
                 var mod = net.neoforged.fml.ModList.get().getModContainerById("questquill").orElseThrow();
-                mc.setScreen(dev.questquill.neoforge.client.QuillConfigScreen.create(mod, mc.screen));
+                mc.setScreen(mod.getCustomExtension(net.neoforged.neoforge.client.gui.IConfigScreenFactory.class)
+                        .orElseThrow().createScreen(mod, mc.screen));
                 step = 1;
                 wait = 10;
             }
@@ -376,6 +377,37 @@ public final class DevTest {
                 check("model back to 2b", "2b".equals(dev.questquill.neoforge.TranslateConfig.MODEL.get()));
                 mc.screen.onClose();
                 step = 9;
+                wait = 5;
+            }
+            case 9 -> {
+                shot(mc, label + "-config-5-top-again");
+                check("delete-translations button", press(mc, "すべて消す"));
+                step = 10;
+                wait = 10;
+            }
+            case 10 -> {
+                shot(mc, label + "-config-6-confirm");
+                check("confirm screen", mc.screen instanceof net.minecraft.client.gui.screens.ConfirmScreen);
+                check("delete confirmed", press(mc, "消す"));
+                step = 11;
+                wait = 10;
+            }
+            case 11 -> {
+                var done = findButton(mc.screen, "消しました");
+                if (done == null && waited++ < 200) {
+                    return; // still deleting
+                }
+                shot(mc, label + "-config-7-deleted");
+                report.add("button after delete: " + (done == null ? null : done.getMessage().getString()));
+                check("delete reports how many", done != null);
+                java.nio.file.Path cache = java.nio.file.Path.of(System.getenv("QUESTQUILL_HOME"), "cache", "translations.jsonl");
+                try {
+                    check("cache file empty", !java.nio.file.Files.exists(cache) || java.nio.file.Files.size(cache) == 0);
+                } catch (java.io.IOException e) {
+                    check("cache file readable", false);
+                }
+                mc.screen.onClose();
+                step = 12;
                 wait = 5;
             }
             default -> finish(mc);

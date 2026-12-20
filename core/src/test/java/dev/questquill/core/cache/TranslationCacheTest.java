@@ -50,6 +50,27 @@ class TranslationCacheTest {
     }
 
     @Test
+    void clearForgetsEverythingWrittenOrNot() throws Exception {
+        Path file = dir.resolve("ja.jsonl");
+        try (TranslationCache c = TranslationCache.open(file)) {
+            c.put("a", "一", TranslationCache.Quality.OK);
+            c.flush();
+            c.put("b", "二", TranslationCache.Quality.OK); // not written yet
+
+            assertEquals(2, c.clear());
+            assertEquals(0, c.size());
+            assertTrue(c.get("a").isEmpty());
+            assertEquals(0, Files.size(file));
+
+            c.put("c", "三", TranslationCache.Quality.OK); // translated after the clear: kept
+        }
+        try (TranslationCache c = TranslationCache.open(file)) {
+            assertEquals(1, c.size());
+            assertEquals("三", c.get("c").orElseThrow().value());
+        }
+    }
+
+    @Test
     void keysDependOnFingerprintAndText() {
         String a = CacheKey.of("v1|m", "Hello");
         assertEquals(32, a.length());

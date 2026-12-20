@@ -1,7 +1,6 @@
 package dev.questquill.neoforge.devtest;
 
 import com.mojang.logging.LogUtils;
-import dev.questquill.neoforge.client.QuillConfigScreen;
 import dev.questquill.neoforge.client.TranslateUi;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
@@ -42,7 +41,8 @@ public final class BareCheck {
         }
         if (step == 0 && mc.screen instanceof TitleScreen) {
             var mod = ModList.get().getModContainerById("questquill").orElseThrow();
-            mc.setScreen(QuillConfigScreen.create(mod, mc.screen));
+            mc.setScreen(mod.getCustomExtension(net.neoforged.neoforge.client.gui.IConfigScreenFactory.class)
+                    .orElseThrow().createScreen(mod, mc.screen));
             step = 1;
             wait = 20;
         } else if (step == 1) {

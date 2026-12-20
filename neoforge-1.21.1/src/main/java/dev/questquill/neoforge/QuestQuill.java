@@ -45,12 +45,19 @@ public final class QuestQuill {
     public QuestQuill(IEventBus modBus, ModContainer container) {
         adoptLegacyConfig();
         container.registerConfig(ModConfig.Type.CLIENT, TranslateConfig.SPEC);
-        container.registerExtensionPoint(IConfigScreenFactory.class, QuillConfigScreen::create);
 
         TranslatorService service = TranslatorService.createDefault(FMLPaths.GAMEDIR.get());
         TranslateUi ui = new TranslateUi(service);
         List<Runnable> onConfigChanged = new ArrayList<>();
         List<Runnable> onResourcesReloaded = new ArrayList<>();
+
+        // the settings screen's "delete saved translations": what is shown goes back to the original
+        container.registerExtensionPoint(IConfigScreenFactory.class, (mod, parent) -> QuillConfigScreen.create(mod, parent,
+                () -> service.clearCache().thenApplyAsync(n -> {
+                    ui.resetProgress();
+                    onConfigChanged.forEach(Runnable::run);
+                    return n;
+                }, Minecraft.getInstance())));
 
         modBus.addListener(RegisterKeyMappingsEvent.class, e -> {
             e.register(TranslateUi.TRANSLATE_KEY);

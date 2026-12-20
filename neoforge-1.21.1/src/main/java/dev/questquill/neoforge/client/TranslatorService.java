@@ -135,6 +135,22 @@ public final class TranslatorService {
     }
 
     /**
+     * Deletes every saved translation of this instance (the settings screen's button). Loads the
+     * cache first if needed, so the count is right. Completes on the io thread with that count.
+     */
+    public CompletableFuture<Integer> clearCache() {
+        return load().thenApplyAsync(c -> {
+            try {
+                int n = c.clear();
+                LOG.info("Translation cache cleared: {} entries", n);
+                return n;
+            } catch (IOException e) {
+                throw new UncheckedIOException("cannot clear translation cache " + cacheFile, e);
+            }
+        }, io);
+    }
+
+    /**
      * The translator for the current config and the given languages, or null while the cache is
      * not loaded. Cheap when nothing changed.
      */

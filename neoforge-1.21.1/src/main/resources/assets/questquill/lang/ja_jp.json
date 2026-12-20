@@ -95,5 +95,14 @@
   "questquill.configuration.serverApi.LLAMA_SERVER": "llama-server",
   "questquill.configuration.serverApi.OPENAI": "OpenAI 互換",
   "questquill.configuration.serverUrl": "サーバー URL",
-  "questquill.configuration.serverModel": "モデル名 (OpenAI API)"
+  "questquill.configuration.serverModel": "モデル名 (OpenAI API)",
+  "questquill.configuration.clearCache": "保存した訳",
+  "questquill.configuration.clearCache.tooltip": "このパックに保存した訳をすべて消します。ダウンロードしたモデルは消しません。",
+  "questquill.configuration.clearCache.button": "すべて消す",
+  "questquill.configuration.clearCache.working": "消しています…",
+  "questquill.configuration.clearCache.done": "消しました（%s 件）",
+  "questquill.configuration.clearCache.failed": "消せませんでした（ログを見てください）",
+  "questquill.clear_cache.title": "保存した訳をすべて消しますか？",
+  "questquill.clear_cache.body": "このパックに保存した訳をすべて消します。もう一度 G で訳すまで、クエストとガイドは原文のまま表示されます。ダウンロードしたモデルは消しません。",
+  "questquill.clear_cache.confirm": "消す"
 }
