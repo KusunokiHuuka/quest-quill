@@ -44,6 +44,7 @@ public final class TranslateConfig {
     public static final ModConfigSpec.BooleanValue AUTO_SHOW_CACHED;
     public static final ModConfigSpec.EnumValue<Form> FORM;
     public static final ModConfigSpec.EnumValue<ItemNames> TRANSLATE_ITEM_NAMES;
+    public static final ModConfigSpec.BooleanValue TRANSLATE_MOD_NAMES;
     public static final ModConfigSpec.EnumValue<Mode> MODE;
     public static final ModConfigSpec.ConfigValue<String> MODEL;
     public static final ModConfigSpec.EnumValue<Accelerator> ACCELERATOR;
@@ -89,6 +90,12 @@ public final class TranslateConfig {
                         "Either way the name is put in after translation, so the model cannot mistranslate it.")
                 .translation("questquill.configuration.translateItemNames")
                 .defineEnum("translateItemNames", ItemNames.AUTO);
+        TRANSLATE_MOD_NAMES = b.comment(
+                        "Mod names in translated text (Modern Industrialization, Applied Energistics 2).",
+                        "false: kept exactly as written; mods have no official translated names.",
+                        "true: left to the model, which may translate them (Modern Industrialization -> 現代の工業化).")
+                .translation("questquill.configuration.translateModNames")
+                .define("translateModNames", false);
         b.pop();
 
         b.push("engine");

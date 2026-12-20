@@ -16,9 +16,12 @@ import java.util.Objects;
  * @param glossaryLimit maximum glossary terms per line (0 disables the glossary)
  * @param keepNames     item names stay as written in the source (English) instead of becoming the
  *                      target language's official names; changes the output, so it is in the fingerprint
+ * @param translateModNames mod names (Modern Industrialization) are left to the model instead of
+ *                      being kept exactly as written; changes the output, so it is in the fingerprint
  */
 public record TranslatorSettings(String modelId, String sourceLang, String targetLang, String form,
-                                 TagSyntax tagSyntax, int glossaryLimit, boolean keepNames) {
+                                 TagSyntax tagSyntax, int glossaryLimit, boolean keepNames,
+                                 boolean translateModNames) {
 
     /** Bump when prompt construction or markup handling changes the output. */
     public static final int PROMPT_VERSION = 3; // 2: names wrapped and restored (NameGuard); 3: coloured names found and guarded
@@ -32,16 +35,23 @@ public record TranslatorSettings(String modelId, String sourceLang, String targe
         }
     }
 
+    /** Mod names kept as written (the default). */
+    public TranslatorSettings(String modelId, String sourceLang, String targetLang, String form,
+                              TagSyntax tagSyntax, int glossaryLimit, boolean keepNames) {
+        this(modelId, sourceLang, targetLang, form, tagSyntax, glossaryLimit, keepNames, false);
+    }
+
     public static TranslatorSettings defaults(String modelId) {
         return new TranslatorSettings(modelId, "en", "ja", "polite", TagSyntax.ANGLE, 16, false);
     }
 
     /**
      * The glossary contents are not part of it: their terms only steer word choice. Keeping names
-     * in the source language is ({@code |keepNames}, appended only then so other keys stay valid).
+     * in the source language is ({@code |keepNames}, appended only then so other keys stay valid), and
+     * so is translating mod names ({@code |modNames}, likewise).
      */
     public String fingerprint() {
         return "v" + PROMPT_VERSION + "|" + modelId + "|" + sourceLang + ">" + targetLang + "|" + form + "|" + tagSyntax
-                + (keepNames ? "|keepNames" : "");
+                + (keepNames ? "|keepNames" : "") + (translateModNames ? "|modNames" : "");
     }
 }

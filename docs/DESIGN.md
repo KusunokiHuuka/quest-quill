@@ -226,6 +226,7 @@ text in Japanese. Two settings:
 |---|---|---|
 | `targetLanguage` | `auto` (= game language) or a Minecraft locale such as `ja_jp` | `auto` |
 | `translateItemNames` | `ON` (official names in the target language), `OFF` (names as in the quest text) or `AUTO` | `AUTO` |
+| `translateModNames` | `true` (mod names left to the model) or `false` (kept as written) | `false` |
 
 **`targetLanguage` (Phase 2).**
 - `auto`: translate into the game language; nothing to do when the game language is the quest
@@ -260,6 +261,8 @@ text in Japanese. Two settings:
   ordinary words left to the model.
 - Mod names (`Modern Industrialization`, from the loaded mods' display names) are kept as they
   are in both modes: they have no official translation (2B wrote 現代の工業化 and 近代工業化).
+  `translateModNames = true` (default `false`) leaves them to the model instead (not added to the
+  glossary; `|modNames` in the cache fingerprint).
 - Coloured names. Quests usually colour item names (`The &aFurnace&r is ...`). A coloured run that
   is exactly a glossary name (`GlossaryIndex.whole`) is always a name, even where the word rules
   would not trust it; a sentence-initial `The`/`A`/`Your` no longer counts as part of a longer
@@ -339,7 +342,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
 
 0. **done** ([PHASE0.md](PHASE0.md), `bench/`). Open: VRAM next to a running game (needs the
    player).
-1. **core** — done. `gradlew :core:test` (152 tests, plus opt-in corpus and real-server tests). With
+1. **core** — done. `gradlew :core:test` (154 tests, plus opt-in corpus and real-server tests). With
    `-Pftbq.lang=<en_us.snbt>` it also round-trips a whole modpack (Continuum 2: 4,596 lines, all
    rendering identically; 4,268 of 4,270 legacy lines byte-identical). Checked end to end against
    PLaMo 3 2B on the whole pack in Phase 0: 4,281 of 4,282 lines translated with tags intact.

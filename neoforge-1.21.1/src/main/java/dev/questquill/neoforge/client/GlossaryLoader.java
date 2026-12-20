@@ -31,10 +31,11 @@ public final class GlossaryLoader {
      * @param sourceLocale language of the quest text, e.g. {@code en_us}
      * @param nameLocale   language the names are given in, e.g. {@code ja_jp}; unused for identity
      * @param identity     names map to themselves (kept as the game shows them)
+     * @param keepModNames mod display names are kept exactly as written
      */
-    public record Spec(String sourceLocale, String nameLocale, boolean identity) {
-        public static Spec identity(String sourceLocale) {
-            return new Spec(sourceLocale, sourceLocale, true);
+    public record Spec(String sourceLocale, String nameLocale, boolean identity, boolean keepModNames) {
+        public static Spec identity(String sourceLocale, boolean keepModNames) {
+            return new Spec(sourceLocale, sourceLocale, true, keepModNames);
         }
     }
 
@@ -113,8 +114,10 @@ public final class GlossaryLoader {
             index = GlossaryIndex.build(source, load(rm, spec.nameLocale()), GlossaryIndex::isNameKey,
                     LanguageCodes.fromMinecraft(spec.nameLocale()));
         }
-        // mod names stay as they are in both modes: they have no official translation
-        index = index.withKeptNames(ModList.get().getMods().stream().map(IModInfo::getDisplayName).toList());
+        if (spec.keepModNames()) {
+            // they have no official translation: kept as they are, unless translateModNames is on
+            index = index.withKeptNames(ModList.get().getMods().stream().map(IModInfo::getDisplayName).toList());
+        }
         LOG.info("Name glossary {}: {} terms from {} {} entries in {} ms", spec, index.size(), source.size(),
                 spec.sourceLocale(), (System.nanoTime() - t0) / 1_000_000);
         return index;
