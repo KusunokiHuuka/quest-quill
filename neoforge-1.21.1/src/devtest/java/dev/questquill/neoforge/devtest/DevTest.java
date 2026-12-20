@@ -95,6 +95,13 @@ public final class DevTest {
             }
             return;
         }
+        if (script.equals("wrap")) {
+            if (mc.screen instanceof TitleScreen && step == 0) {
+                step = 1;
+                runWrap(mc);
+            }
+            return;
+        }
         if (!worldStarted) {
             if (mc.screen instanceof TitleScreen) {
                 worldStarted = true;
@@ -411,6 +418,49 @@ public final class DevTest {
             report.add("TIMEOUT waiting for translation");
         }
         return false;
+    }
+
+    // ---- wrap script: Japanese text with English names through the game's own Font.split ----
+
+    private void runWrap(Minecraft mc) {
+        String text = "鉄の原石を精錬すると Iron Ingot が手に入ります。かまどの隣に Creosote Coated Charcoal Block を置いて、"
+                + "「Modern Industrialization」の機械に燃料を入れてください。";
+        boolean nameKept = true;
+        boolean kinsoku = true;
+        for (int width = 60; width <= 300; width += 7) {
+            List<String> lines = new java.util.ArrayList<>();
+            for (net.minecraft.network.chat.FormattedText line : mc.font.getSplitter()
+                    .splitLines(net.minecraft.network.chat.Component.literal(text), width, net.minecraft.network.chat.Style.EMPTY)) {
+                lines.add(line.getString());
+            }
+            if (width % 49 == 4) {
+                report.add(width + ": " + lines);
+            }
+            // a name split only when it is wider than the line
+            boolean longFits = width >= mc.font.width("「Modern Industrialization」の");
+            boolean shortFits = width >= mc.font.width("Iron Ingot が");
+            for (String l : lines) {
+                boolean kept = !(shortFits && (l.endsWith("Iron") || l.startsWith("Ingot")))
+                        && !(longFits && (l.endsWith("Modern") || l.startsWith("Industrialization")));
+                // narrower than "Industrialization」" there is nowhere else to break
+                boolean rule = width < mc.font.width("Industrialization」") || !(l.startsWith("。") || l.startsWith("、") || l.startsWith("」") || l.endsWith("「"));
+                if (!kept || !rule) {
+                    report.add("  bad @" + width + ": [" + l + "] in " + lines);
+                }
+                nameKept &= kept;
+                kinsoku &= rule;
+            }
+        }
+        check("names stay on one line", nameKept);
+        check("no 。、」 at a line start, no 「 at a line end", kinsoku);
+        String english = "Place a Furnace next to your base and feed it coal or charcoal. Smelting raw iron gives you an Iron Ingot.";
+        List<String> en = new java.util.ArrayList<>();
+        mc.font.getSplitter().splitLines(net.minecraft.network.chat.Component.literal(english), 120,
+                net.minecraft.network.chat.Style.EMPTY).forEach(l -> en.add(l.getString()));
+        report.add("english @120: " + en);
+        check("english breaks at spaces only", en.stream().allMatch(l -> !l.startsWith(" ")
+                && english.contains(l)) && String.join(" ", en).equals(english));
+        finish(mc);
     }
 
     void check(String what, boolean ok) {
