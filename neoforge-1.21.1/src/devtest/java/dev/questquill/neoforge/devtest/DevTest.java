@@ -381,19 +381,19 @@ public final class DevTest {
             }
             case 9 -> {
                 shot(mc, label + "-config-5-top-again");
-                check("delete-translations button", press(mc, "すべて消す"));
+                check("delete-translations button", press(mc, "すべて削除"));
                 step = 10;
                 wait = 10;
             }
             case 10 -> {
                 shot(mc, label + "-config-6-confirm");
                 check("confirm screen", mc.screen instanceof net.minecraft.client.gui.screens.ConfirmScreen);
-                check("delete confirmed", press(mc, "消す"));
+                check("delete confirmed", press(mc, "削除"));
                 step = 11;
                 wait = 10;
             }
             case 11 -> {
-                var done = findButton(mc.screen, "消しました");
+                var done = findButton(mc.screen, "削除しました");
                 if (done == null && waited++ < 200) {
                     return; // still deleting
                 }
