@@ -78,6 +78,41 @@ class LineTranslatorTest {
     }
 
     @Test
+    void spacesTheModelLeavesBetweenJapaneseWordsAreDropped() throws Exception {
+        FakeBackend b = new FakeBackend(s -> "ウランは電気 溶鉱炉 金属です。");
+        assertEquals("ウランは電気溶鉱炉金属です。", run(translator(b), "Uranium is an Electric Blast Furnace metal.").text());
+    }
+
+    @Test
+    void spacesAroundAPutBackNameFollowTheNameItself() throws Exception {
+        // "Blast Furnace" guarded and put back as 溶鉱炉; the model spaced it out from 電気 and 金属
+        GlossaryIndex g = GlossaryIndex.build(Map.of("block.minecraft.blast_furnace", "Blast Furnace"),
+                Map.of("block.minecraft.blast_furnace", "溶鉱炉"), GlossaryIndex::isNameKey, "ja");
+        FakeBackend b = new FakeBackend(s -> "ウランは電気 <1>溶鉱炉</1> 金属です。");
+        LineTranslator on = translator(b, g, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 16, false));
+        assertEquals("ウランは電気溶鉱炉金属です。", run(on, "Uranium is an Electric Blast Furnace metal.").text());
+        tearDown();
+        // kept in English: the space next to the Latin name stays
+        GlossaryIndex id = GlossaryIndex.buildIdentity(Map.of("item.minecraft.iron_ingot", "Iron Ingot"), GlossaryIndex::isNameKey);
+        FakeBackend b2 = new FakeBackend(s -> "<1>鉄インゴット</1> を入れる。");
+        LineTranslator off = translator(b2, id, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 16, true));
+        assertEquals("Iron Ingot を入れる。", run(off, "Put in an Iron Ingot.").text());
+        tearDown();
+        // an official name with a space of its own keeps it
+        GlossaryIndex trash = GlossaryIndex.build(Map.of("block.x.trash_can", "Trash Can"),
+                Map.of("block.x.trash_can", "ゴミ 箱"), GlossaryIndex::isNameKey, "ja");
+        FakeBackend b3 = new FakeBackend(s -> "<1>ゴミ箱</1> に捨てる。");
+        LineTranslator can = translator(b3, trash, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 16, false));
+        assertEquals("ゴミ 箱に捨てる。", run(can, "Throw it in the Trash Can.").text());
+    }
+
+    @Test
+    void spacesStayInLanguagesThatUseThem() throws Exception {
+        FakeBackend b = new FakeBackend(s -> "우라늄은 전기 용광로 금속입니다.");
+        assertEquals("우라늄은 전기 용광로 금속입니다.", run(translator(b, "en", "ko"), "Uranium is an Electric Blast Furnace metal.").text());
+    }
+
+    @Test
     void forceRetranslatesAndOverwrites() throws Exception {
         FakeBackend b = new FakeBackend(s -> "一回目", s -> "二回目");
         LineTranslator t = translator(b);

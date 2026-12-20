@@ -6,6 +6,7 @@ import dev.questquill.core.engine.GenerationOptions;
 import dev.questquill.core.engine.OutputTruncatedException;
 import dev.questquill.core.engine.TranslationBackend;
 import dev.questquill.core.glossary.GlossaryIndex;
+import dev.questquill.core.markup.CjkSpaces;
 import dev.questquill.core.markup.MarkedLine;
 import dev.questquill.core.markup.Markup;
 import dev.questquill.core.markup.MarkupException;
@@ -226,12 +227,12 @@ public final class LineTranslator {
 
         return call(prompt, len, 0, priority, group)
                 .thenCompose(out -> {
-                    Optional<String> ok = names.restore(out, true).flatMap(o -> rebuild(marked, o, true));
+                    Optional<String> ok = names.restore(out, true, cjkTarget()).flatMap(o -> rebuild(marked, o, true));
                     if (ok.isPresent()) {
                         return done(ok.get(), Outcome.TRANSLATED);
                     }
                     return call(prompt, len, RETRY_TEMPERATURE, priority, group).thenCompose(out2 -> {
-                        Optional<String> ok2 = names.restore(out2, false).flatMap(o -> rebuild(marked, o, false));
+                        Optional<String> ok2 = names.restore(out2, false, cjkTarget()).flatMap(o -> rebuild(marked, o, false));
                         if (ok2.isPresent()) {
                             return done(ok2.get(), Outcome.TRANSLATED);
                         }
@@ -242,7 +243,7 @@ public final class LineTranslator {
                         // styling kept (names that fill a whole styled run are still put back)
                         String plain = prompt(marked.source(), sourceLang, context, terms);
                         return call(plain, len, 0, priority, group).thenCompose(out3 -> {
-                            Optional<String> ok3 = names.restore(out3, false).flatMap(o -> rebuild(marked, o, false));
+                            Optional<String> ok3 = names.restore(out3, false, cjkTarget()).flatMap(o -> rebuild(marked, o, false));
                             return ok3.isPresent()
                                     ? done(ok3.get(), Outcome.TRANSLATED)
                                     : stripped(marked, line, sourceLang, context, terms, priority, group);
@@ -298,7 +299,7 @@ public final class LineTranslator {
     }
 
     private Optional<String> rebuildStripped(MarkedLine marked, String output) {
-        String out = clean(output);
+        String out = clean(cjkTarget() ? CjkSpaces.drop(output, settings.tagSyntax(), List.of()) : output);
         if (!plausible(out, marked.strippedSource())) {
             return Optional.empty();
         }
@@ -307,6 +308,13 @@ public final class LineTranslator {
         } catch (MarkupException e) {
             return Optional.empty();
         }
+    }
+
+    /** Japanese or Chinese: no spaces between words ({@link CjkSpaces}). */
+    private boolean cjkTarget() {
+        return Languages.get(settings.targetLang())
+                .map(l -> l.noSpaces() && l.scripts().contains(Character.UnicodeScript.HAN))
+                .orElse(false);
     }
 
     /** Lines are single-line: newlines in the output are joined (without a space where words have none). */
