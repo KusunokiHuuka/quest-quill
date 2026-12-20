@@ -63,7 +63,8 @@ public final class GuideHook {
         if (langs == null) {
             return original;
         }
-        String key = pageKey(guideId, original.getId());
+        // the languages are part of the key: "auto" follows the game language
+        String key = pageKey(guideId, original.getId()) + "|" + langs.sourceLocale() + ">" + langs.targetLocale();
         int gen = generation;
         Memo m = MEMO.get(key);
         if (m != null && m.generation == gen && m.original == original) {
@@ -74,7 +75,10 @@ public final class GuideHook {
         return result;
     }
 
-    /** The pages the navigation tree is built from, with translated titles where they are cached. */
+    /**
+     * The pages the navigation tree is built from, with translated titles where they are cached;
+     * a page switched back to the original keeps its own title.
+     */
     public static Collection<ParsedGuidePage> navigationPages(ResourceLocation guideId, Collection<ParsedGuidePage> pages) {
         if (BYPASS.get() || !active() || !state(guideId.toString()).showsTranslation(TranslateConfig.AUTO_SHOW_CACHED.get())) {
             return pages;
@@ -82,7 +86,7 @@ public final class GuideHook {
         List<ParsedGuidePage> out = new ArrayList<>(pages.size());
         boolean any = false;
         for (ParsedGuidePage p : pages) {
-            ParsedGuidePage t = withTranslatedTitle(p);
+            ParsedGuidePage t = state(pageKey(guideId, p.getId())) == DisplayState.ORIGINAL ? p : withTranslatedTitle(p);
             any |= t != p;
             out.add(t);
         }

@@ -11,14 +11,18 @@ public final class GuideSupport {
     private GuideSupport() {
     }
 
-    /** Wires the guide keys and refreshing; returns what to run when the config changes. */
-    public static Runnable init(TranslateUi ui) {
+    /** What the mod calls on the guide side. */
+    public record Hooks(Runnable onConfigChanged, Runnable onResourcesReloaded) {
+    }
+
+    /** Wires the guide keys and refreshing. */
+    public static Hooks init(TranslateUi ui) {
         GuideHook.init(ui.service());
         GuideController controller = new GuideController(ui);
         IEventBus bus = NeoForge.EVENT_BUS;
         bus.addListener(ScreenEvent.KeyPressed.Pre.class, controller::onKeyPressed);
         bus.addListener(ScreenEvent.Opening.class, controller::onScreenOpening);
         bus.addListener(ClientTickEvent.Post.class, controller::onClientTick);
-        return controller::onConfigChanged;
+        return new Hooks(controller::onConfigChanged, controller::onResourcesReloaded);
     }
 }

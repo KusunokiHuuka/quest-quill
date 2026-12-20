@@ -31,8 +31,10 @@ import java.io.IOException;
 import java.net.ConnectException;
 import java.net.http.HttpConnectTimeoutException;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -76,8 +78,13 @@ public final class TranslateUi {
     private final TranslatorService service;
     private final List<Predicate<Screen>> screens = new ArrayList<>();
     private final List<Runnable> cacheListeners = new ArrayList<>();
-    /** Batch groups running now (a chapter, a guide); the overlay says how to stop them. */
-    private final Set<Object> runningBatches = new HashSet<>();
+    /**
+     * Batch groups running now (a chapter, a guide) and the run each one is: a group stopped and
+     * started again is a new run, which the old run's callbacks must not end. The overlay says how
+     * to stop them.
+     */
+    private final Map<Object, Integer> runningBatches = new HashMap<>();
+    private int nextBatchRun;
 
     /** Submissions waiting for the glossary. */
     private int preparing;
@@ -251,7 +258,7 @@ public final class TranslateUi {
      * fill the cache); its callbacks are ignored ({@link #epoch}).
      */
     public void resetProgress() {
-        for (Object group : runningBatches) {
+        for (Object group : runningBatches.keySet()) {
             service.cancel(group);
         }
         runningBatches.clear();
@@ -263,26 +270,31 @@ public final class TranslateUi {
     }
 
     public boolean batchRunning(Object group) {
-        return runningBatches.contains(group);
+        return runningBatches.containsKey(group);
     }
 
-    /** Marks a batch as running (the overlay shows how to stop it). */
-    public void startBatch(Object group) {
-        runningBatches.add(group);
+    /** Marks a batch as running (the overlay shows how to stop it); returns this run, for {@link #finishBatch}. */
+    public int startBatch(Object group) {
+        int run = ++nextBatchRun;
+        runningBatches.put(group, run);
+        return run;
     }
 
     /** Stops a batch: drops its queued requests. False if it was not running. */
     public boolean stopBatch(Object group) {
-        if (!runningBatches.remove(group)) {
+        if (runningBatches.remove(group) == null) {
             return false;
         }
         service.cancel(group);
         return true;
     }
 
-    /** The batch finished; false if it had been stopped (or reset) before. */
-    public boolean finishBatch(Object group) {
-        return runningBatches.remove(group);
+    /**
+     * Run {@code run} of the batch finished; false if it had been stopped or reset before, or a
+     * newer run of the same group is going (which stays).
+     */
+    public boolean finishBatch(Object group, int run) {
+        return runningBatches.remove(group, run);
     }
 
     // ---- readiness ----
@@ -364,7 +376,7 @@ public final class TranslateUi {
                                           Priority priority, boolean force, Consumer<Object> onLineDone) {
         CompletableFuture<Void> all = new CompletableFuture<>();
         int myEpoch = epoch;
-        boolean batch = runningBatches.contains(group);
+        Integer batchRun = runningBatches.get(group);
         preparing++;
         failedGroups.remove(group);
         service.prepareGlossary(langs).whenComplete((g, gErr) -> Minecraft.getInstance().execute(() -> {
@@ -376,7 +388,7 @@ public final class TranslateUi {
             if (gErr != null) {
                 LOG.warn("Translating without the name glossary", gErr);
             }
-            if (batch && !runningBatches.contains(group)) {
+            if (batchRun != null && !batchRun.equals(runningBatches.get(group))) {
                 all.complete(null); // stopped while the glossary was being built
                 return;
             }
