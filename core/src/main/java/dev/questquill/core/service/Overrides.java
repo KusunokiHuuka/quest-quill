@@ -31,6 +31,8 @@ public final class Overrides {
             One file per language, named like Minecraft's locale: ja_jp.snbt, zh_cn.snbt, ...
             Same format as FTB Quests' lang files (config/ftbquests/quests/lang/en_us.snbt):
             copy the entries you want to change from there and translate them.
+            Minecraft 1.20.1 has no such file: the id is the quest's (or chapter's) id: "..." in
+            config/ftbquests/quests/chapters/<chapter>.snbt.
 
             {
             \tquest.0123456789ABCDEF.title: "クエストの名前"
@@ -45,6 +47,8 @@ public final class Overrides {
             自分で直した訳をここに置くと、パック同梱の訳や機械翻訳より優先して表示されます。
             ファイル名は言語ごとに ja_jp.snbt など。書式は FTB Quests の lang ファイルと同じなので、
             config/ftbquests/quests/lang/en_us.snbt から直したい行をコピーして訳してください。
+            Minecraft 1.20.1 にはこのファイルがないため、config/ftbquests/quests/chapters/<章>.snbt に
+            書かれているクエスト (または章) の id: "..." を使ってください。
             保存後、クエストブックを開き直すと反映されます。
             """;
 

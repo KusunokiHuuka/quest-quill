@@ -16,12 +16,17 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: 21
+          # 17 for the Forge 1.20.1 port, 21 for everything else (the last one is the default)
+          java-version: |
+            17
+            21
       - uses: gradle/actions/setup-gradle@v4
       - name: Build and test
-        run: ./gradlew build --console=plain
+        run: ./gradlew build --console=plain -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64,JAVA_HOME_21_X64
       - uses: actions/upload-artifact@v4
         with:
           name: questquill
-          path: neoforge-1.21.1/build/libs/*.jar
+          path: |
+            neoforge-1.21.1/build/libs/*.jar
+            forge-1.20.1/build/libs/*.jar
           if-no-files-found: error

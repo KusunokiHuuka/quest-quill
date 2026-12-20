@@ -51,14 +51,14 @@ FTB Quests のクエストと、GuideME のガイドブック（Applied Energist
 
 ## ビルド
 
-JDK 21 が必要です。
+JDK 21 と JDK 17（Forge 1.20.1 版のビルド用）が必要です。
 
 ```bash
 .\gradlew build    # Windows (PowerShell)
 ./gradlew build    # Linux / macOS
 ```
 
-ビルドされた jar ファイルは `neoforge-1.21.1/build/libs/` に出力されます。
+ビルドされた jar ファイルは `neoforge-1.21.1/build/libs/`（NeoForge 1.21.1 版）と `forge-1.20.1/build/libs/`（Forge 1.20.1 版、開発中）に出力されます。
 
 ## 開発状況
 
