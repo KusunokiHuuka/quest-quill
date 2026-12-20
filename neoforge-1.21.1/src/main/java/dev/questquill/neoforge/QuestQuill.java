@@ -1,11 +1,15 @@
 package dev.questquill.neoforge;
 
 import com.mojang.logging.LogUtils;
+import dev.questquill.core.CoreLog;
 import dev.questquill.core.DataPaths;
+import dev.questquill.core.service.TranslatorService;
+import dev.questquill.neoforge.client.ConfigSettings;
 import dev.questquill.neoforge.client.FtbQuestsSupport;
+import dev.questquill.neoforge.client.GlossaryLoader;
+import dev.questquill.neoforge.client.QuillConfigScreen;
 import dev.questquill.neoforge.client.TranslateController;
 import dev.questquill.neoforge.client.TranslateUi;
-import dev.questquill.neoforge.client.TranslatorService;
 import dev.questquill.neoforge.client.guide.GuideSupport;
 import dev.questquill.neoforge.mixin.QuillMixinPlugin;
 import net.minecraft.client.Minecraft;
@@ -23,16 +27,18 @@ import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
-import dev.questquill.neoforge.client.QuillConfigScreen;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
 import net.neoforged.neoforge.event.GameShuttingDownEvent;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.logging.Level;
 
 /**
  * Client-only mod (formerly FTB Quest Translate, mod id {@code ftbqtranslate}): translates FTB Quests
@@ -43,10 +49,11 @@ public final class QuestQuill {
     public static final String MOD_ID = "questquill";
 
     public QuestQuill(IEventBus modBus, ModContainer container) {
+        CoreLog.forwardTo(QuestQuill::coreLog);
         adoptLegacyConfig();
         container.registerConfig(ModConfig.Type.CLIENT, TranslateConfig.SPEC);
 
-        TranslatorService service = TranslatorService.createDefault(FMLPaths.GAMEDIR.get());
+        TranslatorService service = TranslatorService.createDefault(FMLPaths.GAMEDIR.get(), new ConfigSettings(), new GlossaryLoader());
         TranslateUi ui = new TranslateUi(service);
         List<Runnable> onConfigChanged = new ArrayList<>();
         List<Runnable> onResourcesReloaded = new ArrayList<>();
@@ -136,5 +143,20 @@ public final class QuestQuill {
         }
         DataPaths.adoptLegacy(config.resolve(DataPaths.LEGACY_DIR_NAME),
                 config.resolve(MOD_ID));
+    }
+
+    /** core's {@code java.util.logging} records, into the game's log. */
+    private static void coreLog(Level level, String loggerName, String message, Throwable error) {
+        Logger log = LoggerFactory.getLogger(loggerName);
+        int v = level.intValue();
+        if (v >= Level.SEVERE.intValue()) {
+            log.error(message, error);
+        } else if (v >= Level.WARNING.intValue()) {
+            log.warn(message, error);
+        } else if (v >= Level.INFO.intValue()) {
+            log.info(message, error);
+        } else {
+            log.debug(message, error);
+        }
     }
 }

@@ -4,10 +4,11 @@ import com.mojang.logging.LogUtils;
 import dev.questquill.core.QuestTextTranslator;
 import dev.questquill.core.display.DisplayState;
 import dev.questquill.core.schedule.TranslationScheduler.Priority;
+import dev.questquill.core.service.Langs;
+import dev.questquill.core.service.TranslatorService;
 import dev.questquill.neoforge.TranslateConfig;
-import dev.questquill.neoforge.client.Langs;
+import dev.questquill.neoforge.client.TargetLanguage;
 import dev.questquill.neoforge.client.TranslateUi;
-import dev.questquill.neoforge.client.TranslatorService;
 import dev.questquill.neoforge.mixin.guideme.MutableGuideAccessor;
 import guideme.compiler.ParsedGuidePage;
 import guideme.internal.MutableGuide;
@@ -215,7 +216,7 @@ public final class GuideController {
         Langs langs = null;
         List<ParsedGuidePage> pages = new ArrayList<>();
         for (ParsedGuidePage p : GuideHook.original(guide::getPages)) {
-            Langs l = Langs.forSource(p.getLanguage());
+            Langs l = TargetLanguage.langs(p.getLanguage());
             if (l != null && (langs == null || langs.equals(l))) {
                 langs = l;
                 pages.add(p);
@@ -281,14 +282,14 @@ public final class GuideController {
             ui.notice(Component.translatable("questquill.msg.disabled"));
             return null;
         }
-        Langs langs = Langs.forSource(sourceLocale);
+        Langs langs = TargetLanguage.langs(sourceLocale);
         if (langs == null) {
-            String unsupported = Langs.unsupportedLocale(sourceLocale);
+            String unsupported = TargetLanguage.unsupportedLocale(sourceLocale);
             if (unsupported != null) {
                 ui.error(Component.translatable("questquill.error.unsupported_language", TranslateUi.languageName(unsupported)));
             } else {
                 ui.notice(Component.translatable("questquill.msg.same_language_guide",
-                        TranslateUi.languageName(Langs.configuredTarget())));
+                        TranslateUi.languageName(TargetLanguage.configured())));
             }
             return null;
         }

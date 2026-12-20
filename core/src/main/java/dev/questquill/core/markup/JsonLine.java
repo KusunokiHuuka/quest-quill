@@ -304,15 +304,14 @@ public final class JsonLine extends MarkedLine {
         for (Segment s : segments) {
             Leaf style = s.isPlain() ? null : leaves.get(leafOfStyled[s.styleId() - 1]);
             for (Segment.Inline in : s.content()) {
-                switch (in) {
-                    case Segment.Text t -> {
-                        if (style == null) {
-                            out.add(plain(clean(t.text())));
-                        } else {
-                            out.add(style.toComponent(clean(t.text())));
-                        }
+                if (in instanceof Segment.Text t) {
+                    if (style == null) {
+                        out.add(plain(clean(t.text())));
+                    } else {
+                        out.add(style.toComponent(clean(t.text())));
                     }
-                    case Segment.Atom a -> out.add(atomComponent(a.id()));
+                } else {
+                    out.add(atomComponent(((Segment.Atom) in).id()));
                 }
             }
         }
@@ -326,15 +325,14 @@ public final class JsonLine extends MarkedLine {
         StringBuilder text = new StringBuilder();
         for (Segment s : segments) {
             for (Segment.Inline in : s.content()) {
-                switch (in) {
-                    case Segment.Text t -> text.append(clean(t.text()));
-                    case Segment.Atom a -> {
-                        if (!text.isEmpty()) {
-                            out.add(plain(text.toString()));
-                            text.setLength(0);
-                        }
-                        out.add(atomComponent(a.id()));
+                if (in instanceof Segment.Text t) {
+                    text.append(clean(t.text()));
+                } else {
+                    if (!text.isEmpty()) {
+                        out.add(plain(text.toString()));
+                        text.setLength(0);
                     }
+                    out.add(atomComponent(((Segment.Atom) in).id()));
                 }
             }
         }

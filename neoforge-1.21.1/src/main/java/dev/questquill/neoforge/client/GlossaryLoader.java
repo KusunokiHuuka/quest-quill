@@ -3,6 +3,8 @@ package dev.questquill.neoforge.client;
 import com.mojang.logging.LogUtils;
 import dev.questquill.core.glossary.GlossaryIndex;
 import dev.questquill.core.prompt.LanguageCodes;
+import dev.questquill.core.service.GlossaryCache.Spec;
+import dev.questquill.core.service.GlossaryCache;
 import net.minecraft.client.Minecraft;
 import net.minecraft.locale.Language;
 import net.minecraft.resources.ResourceLocation;
@@ -16,92 +18,20 @@ import java.io.InputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.Executor;
+import java.util.function.Supplier;
 
 /**
- * The item/block/... name glossary, built from the language files of every loaded mod and
- * resource pack (the same files the game reads), off the main thread, the first time a
- * translation needs it. Dropped on a resource reload (resource packs or the game language changed).
+ * Builds the item/block/... name glossary from the language files of every loaded mod and
+ * resource pack (the same files the game reads). {@link GlossaryCache} runs it off the main thread
+ * and drops it on a resource reload (resource packs or the game language changed).
  */
-public final class GlossaryLoader {
+public final class GlossaryLoader implements GlossaryCache.Source {
     private static final Logger LOG = LogUtils.getLogger();
 
-    /**
-     * @param sourceLocale language of the quest text, e.g. {@code en_us}
-     * @param nameLocale   language the names are given in, e.g. {@code ja_jp}; unused for identity
-     * @param identity     names map to themselves (kept as the game shows them)
-     * @param keepModNames mod display names are kept exactly as written
-     */
-    public record Spec(String sourceLocale, String nameLocale, boolean identity, boolean keepModNames) {
-        public static Spec identity(String sourceLocale, boolean keepModNames) {
-            return new Spec(sourceLocale, sourceLocale, true, keepModNames);
-        }
-    }
-
-    private final Executor executor;
-    private volatile Spec builtSpec;
-    private volatile GlossaryIndex built = GlossaryIndex.empty();
-    private Spec pendingSpec;
-    private CompletableFuture<GlossaryIndex> pending;
-    private int epoch;
-
-    public GlossaryLoader(Executor executor) {
-        this.executor = executor;
-    }
-
-    /** The index for {@code spec} if it is built, else an empty one. Never blocks. */
-    public GlossaryIndex current(Spec spec) {
-        GlossaryIndex b = built;
-        return spec.equals(builtSpec) ? b : GlossaryIndex.empty();
-    }
-
-    /** True while an index is being built. */
-    public synchronized boolean building() {
-        return pending != null && !pending.isDone();
-    }
-
-    /**
-     * Completes when the index for {@code spec} is ready; at once if it is. A failed build
-     * completes exceptionally and is tried again on the next call. Call on the main thread.
-     */
-    public synchronized CompletableFuture<GlossaryIndex> prepare(Spec spec) {
-        if (spec.equals(builtSpec)) {
-            return CompletableFuture.completedFuture(built);
-        }
-        if (pending != null && spec.equals(pendingSpec)) {
-            return pending;
-        }
+    @Override
+    public Supplier<GlossaryIndex> builder(Spec spec) {
         ResourceManager rm = Minecraft.getInstance().getResourceManager();
-        int myEpoch = epoch;
-        CompletableFuture<GlossaryIndex> f = CompletableFuture.supplyAsync(() -> build(rm, spec), executor);
-        pendingSpec = spec;
-        pending = f;
-        f.whenComplete((index, err) -> {
-            synchronized (this) {
-                if (epoch != myEpoch || pending != f) {
-                    return; // invalidated, or replaced by another spec
-                }
-                if (index != null) {
-                    built = index;
-                    builtSpec = spec;
-                } else {
-                    LOG.warn("Could not build the name glossary", err);
-                }
-                pending = null;
-                pendingSpec = null;
-            }
-        });
-        return f;
-    }
-
-    /** Resources changed: build again on next use. */
-    public synchronized void invalidate() {
-        epoch++;
-        builtSpec = null;
-        built = GlossaryIndex.empty();
-        pending = null;
-        pendingSpec = null;
+        return () -> build(rm, spec);
     }
 
     private static GlossaryIndex build(ResourceManager rm, Spec spec) {

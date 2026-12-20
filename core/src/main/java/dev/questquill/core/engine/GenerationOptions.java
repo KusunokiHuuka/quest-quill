@@ -15,6 +15,6 @@ public record GenerationOptions(int maxTokens, double temperature) {
      */
     public static GenerationOptions forSource(int sourceChars, double tokensPerChar, double temperature) {
         long budget = (long) Math.ceil(sourceChars * Math.max(1.0, tokensPerChar)) + 32;
-        return new GenerationOptions(Math.clamp(budget, 64, MAX_TOKENS), temperature);
+        return new GenerationOptions((int) Math.max(64, Math.min(budget, MAX_TOKENS)), temperature);
     }
 }

@@ -9,6 +9,8 @@ import dev.questquill.core.runtime.Consent;
 import dev.questquill.core.runtime.ManagedServerBackend;
 import dev.questquill.core.runtime.Platform;
 import dev.questquill.core.schedule.TranslationScheduler.Priority;
+import dev.questquill.core.service.Langs;
+import dev.questquill.core.service.TranslatorService;
 import dev.questquill.neoforge.TranslateConfig;
 import net.minecraft.ChatFormatting;
 import net.minecraft.Util;

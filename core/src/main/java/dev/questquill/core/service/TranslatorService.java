@@ -1,9 +1,8 @@
-package dev.questquill.neoforge.client;
+package dev.questquill.core.service;
 
-import com.mojang.logging.LogUtils;
+import dev.questquill.core.DataPaths;
 import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
-import dev.questquill.core.DataPaths;
 import dev.questquill.core.TranslatorSettings;
 import dev.questquill.core.cache.TranslationCache;
 import dev.questquill.core.engine.LlamaServerBackend;
@@ -23,30 +22,30 @@ import dev.questquill.core.runtime.RuntimeCatalog;
 import dev.questquill.core.runtime.RuntimeInstaller;
 import dev.questquill.core.runtime.ServerRegistry;
 import dev.questquill.core.schedule.TranslationScheduler;
-import dev.questquill.neoforge.TranslateConfig;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * Owns the translation cache, the name glossary, the overrides, the backend and the
- * {@link QuestTextTranslator}.
+ * {@link QuestTextTranslator}. Shared by every port: the game side gives it its settings
+ * ({@link ServiceSettings}) and the names from its language files ({@link GlossaryCache.Source}).
  *
  * <p>Nothing is loaded until it is needed: the cache file is read off-thread on first use, the
  * glossary is built off-thread before the first translation, and the backend is only contacted
  * when a translation is requested.
  */
 public final class TranslatorService {
-    private static final Logger LOG = LogUtils.getLogger();
+    private static final Logger LOG = Logger.getLogger(TranslatorService.class.getName());
     /** Glossary terms per line; Phase 0 saw at most a handful in real quest text. */
     private static final int GLOSSARY_LIMIT = 16;
 
@@ -60,7 +59,8 @@ public final class TranslatorService {
         return t;
     });
 
-    private final GlossaryLoader glossaries = new GlossaryLoader(io);
+    private final GlossaryCache glossaries;
+    private final ServiceSettings config;
     private final Overrides overrides;
     private CompletableFuture<TranslationCache> loading;
     private volatile TranslationCache cache;
@@ -68,25 +68,30 @@ public final class TranslatorService {
 
     /** One backend + scheduler, and the translator for one set of {@link TranslatorSettings}. */
     private record Built(String backendKey, TranslationScheduler scheduler, TranslationBackend backend,
-                         TranslatorSettings settings, GlossaryLoader.Spec glossary, QuestTextTranslator quests) {
+                         TranslatorSettings settings, GlossaryCache.Spec glossary, QuestTextTranslator quests) {
     }
 
     /**
      * @param home      the mod's folder in the game instance (cache, runtime, models)
      * @param serverLog llama-server output
      * @param overrides the player's own translations
+     * @param config    the port's settings
+     * @param names     the port's name glossary source
      */
-    public TranslatorService(Path home, Path serverLog, Path overrides) {
+    public TranslatorService(Path home, Path serverLog, Path overrides, ServiceSettings config,
+                             GlossaryCache.Source names) {
         this.home = home;
         this.cacheFile = DataPaths.cacheFile(home);
         this.serverLog = serverLog;
         this.overrides = new Overrides(overrides);
+        this.config = config;
+        this.glossaries = new GlossaryCache(names, io);
     }
 
-    public static TranslatorService createDefault(Path gameDir) {
+    public static TranslatorService createDefault(Path gameDir, ServiceSettings config, GlossaryCache.Source names) {
         TranslatorService service = new TranslatorService(DataPaths.home(gameDir),
                 gameDir.resolve("logs").resolve("questquill-llama-server.log"),
-                gameDir.resolve("config").resolve("questquill").resolve("overrides"));
+                gameDir.resolve("config").resolve("questquill").resolve("overrides"), config, names);
         if (!DataPaths.overridden()) {
             // before anything else on the io thread: the cache loads after it, and the engine is
             // only installed once the cache is loaded, so nothing is downloaded that could be moved
@@ -118,8 +123,8 @@ public final class TranslatorService {
                 long t0 = System.nanoTime();
                 try {
                     TranslationCache c = TranslationCache.open(cacheFile);
-                    LOG.info("Translation cache: {} entries from {} in {} ms", c.size(), cacheFile,
-                            (System.nanoTime() - t0) / 1_000_000);
+                    LOG.info("Translation cache: " + c.size() + " entries from " + cacheFile + " in "
+                            + (System.nanoTime() - t0) / 1_000_000 + " ms");
                     cache = c;
                     return c;
                 } catch (IOException e) {
@@ -142,7 +147,7 @@ public final class TranslatorService {
         return load().thenApplyAsync(c -> {
             try {
                 int n = c.clear();
-                LOG.info("Translation cache cleared: {} entries", n);
+                LOG.info("Translation cache cleared: " + n + " entries");
                 return n;
             } catch (IOException e) {
                 throw new UncheckedIOException("cannot clear translation cache " + cacheFile, e);
@@ -160,12 +165,13 @@ public final class TranslatorService {
         if (c == null) {
             return null;
         }
-        boolean keepNames = keepNames(langs);
-        TranslatorSettings settings = new TranslatorSettings(TranslateConfig.modelId(), langs.sourceLang(), langs.targetLang(),
-                TranslateConfig.FORM.get().name().toLowerCase(Locale.ROOT), TagSyntax.ANGLE, GLOSSARY_LIMIT, keepNames,
-                TranslateConfig.TRANSLATE_MOD_NAMES.get());
-        GlossaryLoader.Spec spec = glossarySpec(langs, keepNames);
-        String backendKey = backendKey(langs.targetLang());
+        ServiceSettings.Engine engine = config.engine();
+        boolean keepNames = config.keepItemNames(langs);
+        boolean modNames = config.translateModNames();
+        TranslatorSettings settings = new TranslatorSettings(ModelCatalog.modelId(engine.model()), langs.sourceLang(),
+                langs.targetLang(), config.form(), TagSyntax.ANGLE, GLOSSARY_LIMIT, keepNames, modNames);
+        GlossaryCache.Spec spec = glossarySpec(langs, keepNames, modNames);
+        String backendKey = backendKey(engine, langs.targetLang());
         Built b = built;
         if (b != null && b.settings.equals(settings) && b.glossary.equals(spec) && b.backendKey.equals(backendKey)) {
             return b.quests;
@@ -187,8 +193,8 @@ public final class TranslatorService {
                     TranslationBackend old = b.backend;
                     io.execute(() -> closeBackend(old));
                 }
-                scheduler = new TranslationScheduler(TranslateConfig.MAX_CONCURRENT.get());
-                backend = createBackend(langs.targetLang());
+                scheduler = new TranslationScheduler(engine.maxConcurrent());
+                backend = createBackend(engine, langs.targetLang());
             }
             LineTranslator lines = new LineTranslator(backend, scheduler, c, () -> glossaries.current(spec), settings);
             Built nb = new Built(backendKey, scheduler, backend, settings, spec, new QuestTextTranslator(lines));
@@ -202,7 +208,7 @@ public final class TranslatorService {
      * the glossary is not part of the cache key, so a line translated without it stays that way.
      */
     public CompletableFuture<GlossaryIndex> prepareGlossary(Langs langs) {
-        return glossaries.prepare(glossarySpec(langs, keepNames(langs)));
+        return glossaries.prepare(glossarySpec(langs, config.keepItemNames(langs), config.translateModNames()));
     }
 
     public boolean glossaryBuilding() {
@@ -214,73 +220,55 @@ public final class TranslatorService {
         glossaries.invalidate();
     }
 
-    /** Item names stay as written in the quest text ({@code translateItemNames} OFF, or AUTO resolving to OFF). */
-    static boolean keepNames(Langs langs) {
-        return switch (TranslateConfig.TRANSLATE_ITEM_NAMES.get()) {
-            case ON -> false;
-            case OFF -> true;
-            // the game shows the source language's names (JEI, tooltips): keep the quest's names to match
-            case AUTO -> langs.sourceLocale().equalsIgnoreCase(
-                    net.minecraft.client.Minecraft.getInstance().getLanguageManager().getSelected());
-        };
-    }
-
-    private static GlossaryLoader.Spec glossarySpec(Langs langs, boolean keepNames) {
-        boolean keepModNames = !TranslateConfig.TRANSLATE_MOD_NAMES.get();
-        return keepNames ? GlossaryLoader.Spec.identity(langs.sourceLocale(), keepModNames)
-                : new GlossaryLoader.Spec(langs.sourceLocale(), langs.targetLocale(), false, keepModNames);
+    private static GlossaryCache.Spec glossarySpec(Langs langs, boolean keepNames, boolean translateModNames) {
+        boolean keepModNames = !translateModNames;
+        return keepNames ? GlossaryCache.Spec.identity(langs.sourceLocale(), keepModNames)
+                : new GlossaryCache.Spec(langs.sourceLocale(), langs.targetLocale(), false, keepModNames);
     }
 
     /** Changes when the backend has to be recreated (for the managed server: restarted). */
-    private static String backendKey(String targetLang) {
-        if (TranslateConfig.MODE.get() == TranslateConfig.Mode.MANAGED) {
-            return "managed|" + TranslateConfig.MODEL.get() + "|" + TranslateConfig.ACCELERATOR.get() + "|"
-                    + TranslateConfig.GPU_LAYERS.get() + "|" + TranslateConfig.IDLE_MINUTES.get() + "|"
-                    + TranslateConfig.MAX_CONCURRENT.get() + "|" + Languages.contextPerSlot(targetLang);
+    static String backendKey(ServiceSettings.Engine e, String targetLang) {
+        if (e.managed()) {
+            return "managed|" + e.model() + "|" + e.accelerator() + "|" + e.gpuLayers() + "|" + e.idleMinutes() + "|"
+                    + e.maxConcurrent() + "|" + Languages.contextPerSlot(targetLang);
         }
-        return TranslateConfig.SERVER_API.get() + "|" + TranslateConfig.SERVER_URL.get().strip() + "|"
-                + TranslateConfig.SERVER_MODEL.get().strip() + "|" + TranslateConfig.MAX_CONCURRENT.get();
+        return e.api() + "|" + e.serverUrl().strip() + "|" + e.serverModel().strip() + "|" + e.maxConcurrent();
     }
 
-    private TranslationBackend createBackend(String targetLang) {
-        if (TranslateConfig.MODE.get() == TranslateConfig.Mode.MANAGED) {
-            return createManaged(targetLang);
-        }
-        return createExternal();
+    private TranslationBackend createBackend(ServiceSettings.Engine e, String targetLang) {
+        return e.managed() ? createManaged(e, targetLang) : createExternal(e);
     }
 
-    private ManagedServerBackend createManaged(String targetLang) {
+    private ManagedServerBackend createManaged(ServiceSettings.Engine e, String targetLang) {
         Platform platform = Platform.current();
-        String size = TranslateConfig.MODEL.get();
-        Artifact model = ModelCatalog.find(size).orElseThrow();
-        RuntimeCatalog.RuntimeSpec runtime = RuntimeCatalog.find(platform, TranslateConfig.ACCELERATOR.get()).orElse(null);
-        int parallel = TranslateConfig.MAX_CONCURRENT.get();
+        Artifact model = ModelCatalog.find(e.model()).orElseThrow();
+        RuntimeCatalog.RuntimeSpec runtime = RuntimeCatalog.find(platform, e.accelerator()).orElse(null);
+        int parallel = e.maxConcurrent();
         ManagedServerBackend.Config config = new ManagedServerBackend.Config(runtime, model,
                 // per slot: the largest prompt in a whole modpack plus a long line's output in this language
                 new LlamaServerProcess.Options(Languages.contextPerSlot(targetLang) * parallel, parallel,
-                        TranslateConfig.GPU_LAYERS.get(), true),
-                Duration.ofMinutes(TranslateConfig.IDLE_MINUTES.get()), Duration.ofMinutes(3));
+                        e.gpuLayers(), true),
+                Duration.ofMinutes(e.idleMinutes()), Duration.ofMinutes(3));
         RuntimeInstaller installer = new RuntimeInstaller(home, platform,
                 new Downloader(Downloader.defaultClient(), Duration.ofSeconds(60)));
         return new ManagedServerBackend(config, installer, new ServerRegistry(home),
                 serverLog, () -> Consent.isGiven(home), platform.toString());
     }
 
-    private static TranslationBackend createExternal() {
-        String url = TranslateConfig.SERVER_URL.get().strip();
+    private static TranslationBackend createExternal(ServiceSettings.Engine e) {
+        String url = e.serverUrl().strip();
         URI uri;
         try {
             uri = URI.create(url);
             if (uri.getScheme() == null || uri.getHost() == null) {
                 throw new IllegalArgumentException("not an http URL");
             }
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException ex) {
             return new BrokenBackend("serverUrl is not a valid URL: " + url);
         }
-        return switch (TranslateConfig.SERVER_API.get()) {
+        return switch (e.api()) {
             case LLAMA_SERVER -> new LlamaServerBackend(uri, LlamaServerBackend.defaultClient());
-            case OPENAI -> new OpenAiChatBackend(uri, TranslateConfig.SERVER_MODEL.get().strip(),
-                    OpenAiChatBackend.defaultClient());
+            case OPENAI -> new OpenAiChatBackend(uri, e.serverModel().strip(), OpenAiChatBackend.defaultClient());
         };
     }
 
@@ -305,7 +293,7 @@ public final class TranslatorService {
             try {
                 c.close();
             } catch (RuntimeException e) {
-                LOG.warn("Could not flush the translation cache", e);
+                LOG.log(Level.WARNING, "Could not flush the translation cache", e);
             }
         }
         io.shutdownNow();
@@ -316,7 +304,7 @@ public final class TranslatorService {
             try {
                 c.close();
             } catch (Exception e) {
-                LOG.warn("Could not stop the translation backend", e);
+                LOG.log(Level.WARNING, "Could not stop the translation backend", e);
             }
         }
     }

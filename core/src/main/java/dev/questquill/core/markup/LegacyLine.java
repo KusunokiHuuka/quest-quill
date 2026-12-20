@@ -98,18 +98,16 @@ public final class LegacyLine extends MarkedLine {
                 src.append(syntax.open(id));
             }
             for (Item item : segs.get(i).content()) {
-                switch (item) {
-                    case TextItem t -> {
-                        src.append(t.text());
-                        stripped.append(t.text());
-                        readable.append(t.text());
-                    }
-                    case AtomItem a -> {
-                        String tag = syntax.atom(atomId(a.atomIndex()));
-                        src.append(tag);
-                        stripped.append(tag);
-                        readable.append(atoms.get(a.atomIndex()).display());
-                    }
+                if (item instanceof TextItem t) {
+                    src.append(t.text());
+                    stripped.append(t.text());
+                    readable.append(t.text());
+                } else {
+                    AtomItem a = (AtomItem) item;
+                    String tag = syntax.atom(atomId(a.atomIndex()));
+                    src.append(tag);
+                    stripped.append(tag);
+                    readable.append(atoms.get(a.atomIndex()).display());
                 }
             }
             if (id != 0) {
@@ -272,9 +270,10 @@ public final class LegacyLine extends MarkedLine {
         for (Seg seg : l.segs) {
             StringBuilder sb = new StringBuilder();
             for (Item item : seg.content()) {
-                switch (item) {
-                    case TextItem t -> sb.append(t.text());
-                    case AtomItem a -> sb.append(l.atoms.get(a.atomIndex()).raw());
+                if (item instanceof TextItem t) {
+                    sb.append(t.text());
+                } else {
+                    sb.append(l.atoms.get(((AtomItem) item).atomIndex()).raw());
                 }
             }
             if (!out.isEmpty() && out.get(out.size() - 1).getKey().equals(seg.cumulative())) {
@@ -381,9 +380,10 @@ public final class LegacyLine extends MarkedLine {
 
     private void appendContent(StringBuilder out, Segment s) {
         for (Segment.Inline in : s.content()) {
-            switch (in) {
-                case Segment.Text t -> escapeInto(out, t.text());
-                case Segment.Atom a -> out.append(atoms.get(a.id() - segOfStyled.length - 1).raw());
+            if (in instanceof Segment.Text t) {
+                escapeInto(out, t.text());
+            } else {
+                out.append(atoms.get(((Segment.Atom) in).id() - segOfStyled.length - 1).raw());
             }
         }
     }
