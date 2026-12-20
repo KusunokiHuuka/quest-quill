@@ -227,12 +227,13 @@ public final class TranslationCache implements AutoCloseable {
     public int clear() throws IOException {
         int n;
         try (Lock ignored = lock()) {
+            // the file first: when it cannot be emptied, memory and file stay as they were
+            Files.write(file, new byte[0]);
             synchronized (pending) {
                 n = map.size();
                 map.clear();
                 pending.clear();
             }
-            Files.write(file, new byte[0]);
         }
         return n;
     }

@@ -119,6 +119,15 @@ public final class LineTranslator {
         if (running != null) {
             return running;
         }
+        if (!force) {
+            // the same line may have finished between the cache lookup above and putIfAbsent
+            Optional<TranslationCache.Entry> hit = cache.get(key);
+            if (hit.isPresent()) {
+                inflight.remove(key, mine);
+                mine.complete(new Result(hit.get().value(), Outcome.CACHED));
+                return mine;
+            }
+        }
         CompletableFuture<Result> work;
         try {
             work = run(p.marked(), line, context, priority, group);
@@ -126,16 +135,18 @@ public final class LineTranslator {
             work = CompletableFuture.failedFuture(e);
         }
         work.whenComplete((r, err) -> {
-            inflight.remove(key, mine);
             if (err != null) {
+                inflight.remove(key, mine);
                 mine.completeExceptionally(err);
                 return;
             }
+            // cached before it stops being in flight: a request in between finds one or the other
             if (r.outcome() == Outcome.TRANSLATED) {
                 cache.put(key, r.text(), TranslationCache.Quality.OK);
             } else if (r.outcome() == Outcome.STRIPPED) {
                 cache.put(key, r.text(), TranslationCache.Quality.STRIPPED);
             }
+            inflight.remove(key, mine);
             mine.complete(r);
         });
         return mine;

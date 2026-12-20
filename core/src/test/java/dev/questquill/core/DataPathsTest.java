@@ -68,6 +68,20 @@ class DataPathsTest {
     }
 
     @Test
+    void aCopyCutShortIsNeverKeptAsTheFile(@TempDir Path dir) throws IOException {
+        Path old = dir.resolve("old");
+        write(old.resolve("models/m.gguf"), "whole model");
+        Path home = dir.resolve("home");
+        write(home.resolve("models/m.gguf" + DataPaths.PART_SUFFIX), "who"); // the game closed during the copy
+
+        assertTrue(DataPaths.retireOldShared(old, home));
+
+        assertEquals("whole model", Files.readString(home.resolve("models/m.gguf")));
+        assertFalse(Files.exists(home.resolve("models/m.gguf" + DataPaths.PART_SUFFIX)));
+        assertFalse(Files.exists(old));
+    }
+
+    @Test
     void nothingToDo(@TempDir Path dir) {
         assertTrue(DataPaths.retireOldShared(dir.resolve("missing"), dir.resolve("home")));
         assertTrue(DataPaths.retireOldShared(dir, dir), "the folder in use is never deleted");
