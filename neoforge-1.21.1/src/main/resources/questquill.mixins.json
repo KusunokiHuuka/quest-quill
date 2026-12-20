@@ -2,11 +2,15 @@
   "required": true,
   "minVersion": "0.8",
   "package": "dev.questquill.neoforge.mixin",
+  "plugin": "dev.questquill.neoforge.mixin.QuillMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "BaseScreenAccessor",
-    "TranslationManagerAccessor",
-    "TranslationManagerMixin"
+    "ftbquests.BaseScreenAccessor",
+    "ftbquests.TranslationManagerAccessor",
+    "ftbquests.TranslationManagerMixin",
+    "guideme.MutableGuideAccessor",
+    "guideme.MutableGuideMixin",
+    "guideme.ParsedGuidePageAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

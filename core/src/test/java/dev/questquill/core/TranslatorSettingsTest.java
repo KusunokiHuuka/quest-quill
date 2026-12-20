@@ -21,13 +21,13 @@ class TranslatorSettingsTest {
     void translatingModNamesChangesTheFingerprintOnlyWhenOn() {
         TranslatorSettings kept = new TranslatorSettings("m", "en", "ja", "polite", TagSyntax.ANGLE, 16, false, false);
         TranslatorSettings translated = new TranslatorSettings("m", "en", "ja", "polite", TagSyntax.ANGLE, 16, false, true);
-        assertEquals("v3|m|en>ja|polite|ANGLE", kept.fingerprint());
-        assertEquals("v3|m|en>ja|polite|ANGLE|modNames", translated.fingerprint());
+        assertEquals("v4|m|en>ja|polite|ANGLE", kept.fingerprint());
+        assertEquals("v4|m|en>ja|polite|ANGLE|modNames", translated.fingerprint());
     }
 
     @Test
     void fingerprintFormat() {
-        assertEquals("v3|m|en>ja|polite|ANGLE",
+        assertEquals("v4|m|en>ja|polite|ANGLE",
                 new TranslatorSettings("m", "en", "ja", "polite", TagSyntax.ANGLE, 16, false).fingerprint());
     }
 }

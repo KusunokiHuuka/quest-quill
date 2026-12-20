@@ -84,6 +84,27 @@ class GlossaryIndexTest {
     }
 
     @Test
+    void oneWordEnchantmentsAndEffectsOnlyAsAWhole() {
+        GlossaryIndex g = GlossaryIndex.build(
+                Map.of("enchantment.minecraft.power", "Power", "effect.minecraft.speed", "Speed",
+                        "enchantment.minecraft.fire_protection", "Fire Protection", "item.mod.power", "Power Cell"),
+                Map.of("enchantment.minecraft.power", "射撃ダメージ増加", "effect.minecraft.speed", "移動速度上昇",
+                        "enchantment.minecraft.fire_protection", "火炎耐性", "item.mod.power", "パワーセル"),
+                GlossaryIndex::isNameKey, "ja");
+        assertTrue(g.match("You need Power to run it, and Speed helps.", 16).isEmpty());
+        assertTrue(g.match("Machines and Power", 16).isEmpty());
+        assertEquals(Optional.of(new GlossaryEntry("Power", "射撃ダメージ増加")), g.whole("Power"));
+        assertEquals(List.of(new GlossaryEntry("Fire Protection", "火炎耐性")), g.match("Enchant it with Fire Protection first.", 16));
+        assertFalse(g.endsAName("Power")); // "Machines and Power" does not end like an item
+    }
+
+    @Test
+    void itemNamesStillMatchInTitles() {
+        // a title like "Finally a Furnace": the item name must still be guarded
+        assertEquals(List.of(new GlossaryEntry("Light", "ライト")), index.match("Finally a Light", 16));
+    }
+
+    @Test
     void wholeTextIsATerm() {
         assertEquals(Optional.of(new GlossaryEntry("Light", "ライト")), index.whole("Light"));
         assertEquals(Optional.of(new GlossaryEntry("Fusion Reactor", "核融合炉")), index.whole("Fusion Reactors"));

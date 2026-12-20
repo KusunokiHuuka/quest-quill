@@ -1,4 +1,4 @@
-package dev.questquill.neoforge.mixin;
+package dev.questquill.neoforge.mixin.ftbquests;
 
 import dev.ftb.mods.ftbquests.quest.QuestObjectBase;
 import dev.ftb.mods.ftbquests.quest.translation.TranslationKey;

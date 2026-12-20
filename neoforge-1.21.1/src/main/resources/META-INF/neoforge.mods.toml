@@ -7,8 +7,8 @@ modId = "questquill"
 version = "${mod_version}"
 displayName = "Quest Quill"
 description = '''
-Translates FTB Quests text in the quest book with PLaMo 3 Translate, running locally.
-Press G in the quest book to translate the open quest.
+Translates FTB Quests quest books and GuideME guides with PLaMo 3 Translate, running locally.
+Press G in the quest book or a guide to translate the open quest or page.
 '''
 
 [[mixins]]
@@ -30,7 +30,14 @@ side = "CLIENT"
 
 [[dependencies.questquill]]
 modId = "ftbquests"
-type = "required"
+type = "optional"
 versionRange = "[2101.1.0,)"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[dependencies.questquill]]
+modId = "guideme"
+type = "optional"
+versionRange = "*"
 ordering = "AFTER"
 side = "CLIENT"

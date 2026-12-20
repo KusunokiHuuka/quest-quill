@@ -20,6 +20,10 @@ repositories {
         url = 'https://maven.architectury.dev'
         content { includeGroup 'dev.architectury' }
     }
+    maven {
+        url = 'https://maven.neoforged.net/releases'
+        content { includeGroup 'org.appliedenergistics' }
+    }
 }
 
 def coreMain = project(':core').sourceSets.main
@@ -48,7 +52,7 @@ neoForge {
             gameDirectory = project.file(findProperty('devtest.dir') ?: 'run/devtest')
             systemProperty 'forge.logging.console.level', 'info'
             systemProperty 'questquill.devtest', 'true'
-            ['quests', 'count', 'label', 'script'].each { k ->
+            ['quests', 'count', 'label', 'script', 'guide', 'page'].each { k ->
                 if (project.hasProperty("devtest.${k}")) {
                     systemProperty "questquill.devtest.${k}", project.property("devtest.${k}")
                 }
@@ -75,12 +79,20 @@ dependencies {
     compileOnly("dev.ftb.mods:ftb-quests-neoforge:${ftbquests_version}") { transitive = false }
     compileOnly("dev.ftb.mods:ftb-library-neoforge:${ftblibrary_version}") { transitive = false }
     compileOnly("dev.architectury:architectury-neoforge:${architectury_version}") { transitive = false }
+    compileOnly("org.appliedenergistics:guideme:${guideme_version}") { transitive = false }
 
-    // Only for `gradlew runClient`.
-    runtimeOnly("dev.ftb.mods:ftb-quests-neoforge:${ftbquests_version}") { transitive = false }
-    runtimeOnly("dev.ftb.mods:ftb-library-neoforge:${ftblibrary_version}") { transitive = false }
-    runtimeOnly("dev.ftb.mods:ftb-teams-neoforge:${ftbteams_version}") { transitive = false }
-    runtimeOnly("dev.architectury:architectury-neoforge:${architectury_version}") { transitive = false }
+    // Only for running in dev. -Pdevtest.without=ftbquests,guideme leaves a book mod out
+    // (both are optional: the mod must start without them).
+    def without = (findProperty('devtest.without') ?: '').split(',')*.trim()
+    if (!without.contains('ftbquests')) {
+        runtimeOnly("dev.ftb.mods:ftb-quests-neoforge:${ftbquests_version}") { transitive = false }
+        runtimeOnly("dev.ftb.mods:ftb-library-neoforge:${ftblibrary_version}") { transitive = false }
+        runtimeOnly("dev.ftb.mods:ftb-teams-neoforge:${ftbteams_version}") { transitive = false }
+        runtimeOnly("dev.architectury:architectury-neoforge:${architectury_version}") { transitive = false }
+    }
+    if (!without.contains('guideme')) {
+        runtimeOnly("org.appliedenergistics:guideme:${guideme_version}") { transitive = false }
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {

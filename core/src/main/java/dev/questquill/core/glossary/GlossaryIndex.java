@@ -33,7 +33,11 @@ public final class GlossaryIndex {
             ".desc", ".description", ".tooltip", ".lore", ".info", ".hint", ".subtitle", ".tip");
     private static final int MAX_TERM_CHARS = 48;
 
-    /** {@code wholeOnly}: matched only as a whole text or coloured run (one-word mod names). */
+    /**
+     * {@code wholeOnly}: matched only as a whole text or coloured run: one-word mod names, and
+     * one-word enchantments and effects ("Power", "Speed", "Luck"), which are ordinary words far
+     * more often than names in quest text.
+     */
     private record Term(String[] words, String source, String target, boolean wholeOnly) {
         Term(String[] words, String source, String target) {
             this(words, source, target, false);
@@ -60,6 +64,9 @@ public final class GlossaryIndex {
         Set<String> last = new HashSet<>();
         for (List<Term> terms : byFirstWord.values()) {
             for (Term t : terms) {
+                if (t.wholeOnly()) {
+                    continue;
+                }
                 last.add(t.words()[t.words().length - 1].toLowerCase(Locale.ROOT));
             }
         }
@@ -139,6 +146,8 @@ public final class GlossaryIndex {
         // source term (lower-case) -> target -> votes; vanilla entries get a head start on ties.
         Map<String, Map<String, Integer>> votes = new HashMap<>();
         Map<String, String> displayForm = new HashMap<>();
+        // names that also come from an object key (item, block, ...), not only enchantments/effects
+        Set<String> objects = new HashSet<>();
         for (Map.Entry<String, String> e : source.entrySet()) {
             String key = e.getKey();
             if (!keyFilter.test(key)) {
@@ -162,6 +171,9 @@ public final class GlossaryIndex {
             }
             String lower = src.toLowerCase(Locale.ROOT);
             displayForm.putIfAbsent(lower, src);
+            if (!key.startsWith("enchantment.") && !key.startsWith("effect.")) {
+                objects.add(lower);
+            }
             int weight = key.contains(".minecraft.") ? 2 : 1;
             votes.computeIfAbsent(lower, k -> new LinkedHashMap<>()).merge(tgt, weight, Integer::sum);
         }
@@ -172,7 +184,8 @@ public final class GlossaryIndex {
                     .max(Map.Entry.comparingByValue()).orElseThrow().getKey();
             String src = displayForm.get(e.getKey());
             String[] w = words(src);
-            index.computeIfAbsent(w[0].toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(new Term(w, src, best));
+            boolean wholeOnly = w.length == 1 && !objects.contains(e.getKey());
+            index.computeIfAbsent(w[0].toLowerCase(Locale.ROOT), k -> new ArrayList<>()).add(new Term(w, src, best, wholeOnly));
         }
         Comparator<Term> longestFirst = Comparator.comparingInt((Term t) -> t.words().length).reversed();
         index.values().forEach(l -> l.sort(longestFirst));
