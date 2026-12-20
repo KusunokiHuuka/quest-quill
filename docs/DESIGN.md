@@ -435,7 +435,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
    stopped it (12/145 done); English game + `ja_jp` target kept "Fusion Reactor", "Plasma
    Turbine", "IV Energy Input Hatch" in English inside the Japanese text.
 5. GuideME guides — done (see "Guide books"); FTB Quests and GuideME both optional.
-6. Optional `lang/ja_jp.snbt` export so pack authors can ship translations; ports.
+6. Ports to other Minecraft versions / mod loaders.
 
 ## In-game check (development)
 

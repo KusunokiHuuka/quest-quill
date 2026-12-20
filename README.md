@@ -1,63 +1,83 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<img src="assets/icon.svg" width="64" height="64" alt="Quest Quill">
 
 # Quest Quill
 
-FTB Quests のクエストと、GuideME のガイドブック（AE2 や Modern Industrialization などの説明書）を、ゲームの中でそのまま翻訳する Minecraft Mod です。
-翻訳には PFN の **PLaMo 3 Translate** をこの PC の中で動かして使います。文章が外部のサービスに送られることはありません。
+FTB Quests のクエストと、GuideME のガイドブック（Applied Energistics 2 や Modern Industrialization などの説明書）を、ゲーム内でそのまま翻訳する Minecraft Mod です。
+翻訳には PFN の **PLaMo 3 Translate** をローカル環境（自分の PC 上）で動かして使うため、文章が外部のサービスに送信されることはありません。
 
-*Translates FTB Quests and GuideME guides in game with PLaMo 3 Translate running locally. Nothing leaves your PC.*
+*Client-side Minecraft mod that translates FTB Quests and GuideME guides in-game using PLaMo 3 Translate locally. Nothing leaves your PC.*
 
-## できること
+## 使い方
 
-- クエストブックで **G**: 開いているクエストを翻訳します。もう一度押すと原文に戻ります。
-- **Shift+G**: 選んでいる章をまとめて翻訳します。翻訳中にもう一度押すと止まります。
-- **Ctrl+G**: 開いているクエストを訳し直します。
-- GuideME のガイドでも同じキーが使えます。**G** で開いているページ、**Shift+G** でガイド全体を翻訳し、**Ctrl+G** で訳し直します。左の目次も翻訳されます。
-- 一度訳した文は保存され、次からはすぐに表示されます。ほかのモッドパックとも共有されます。
-- パック同梱の訳があればそちらを優先します。自分で直した訳（上書き訳）はさらに優先されます。
-- ゲームは英語のまま、クエストやガイドだけ日本語で読むこともできます。
-- 訳文の中のアイテム名は「自動・オン・オフ」から選べます。オンなら正式な日本語名（Furnace → かまど）、オフなら原文どおり（Furnace）。自動はゲームの言語が原文と同じならオフ、違えばオンです。どれでも翻訳後に Mod が名前を入れ直すので、誤訳されません。
-- Mod 名（Applied Energistics 2 など）は既定で原文のまま残します。設定で翻訳させることもできます。
-- 日本語や中国語の文は、行の途中で空白に関係なく折り返します。英語の名前（Iron Ingot など）は途中で切らず、「。」や「、」が行の頭に来ないようにします。
-- PLaMo 3 Translate が対応する 53 言語に翻訳できます。
-- 翻訳エンジン（llama.cpp）とモデルは、初回に同意を取ってから自動でダウンロードします。翻訳していないときは止まり、VRAM を空けます。
+クライアント専用の Mod です。マルチプレイでも自分の `mods` フォルダに入れるだけで使えます（サーバーへの導入は不要）。
+
+クエスト画面または GuideME のガイド画面で、以下のキーを押して操作します（キー割り当ては Minecraft の設定から変更できます）。
+
+| キー | FTB Quests | GuideME ガイド |
+|---|---|---|
+| **G** | 開いているクエストを翻訳 / 原文に戻す | 開いているページと目次を翻訳 / 原文に戻す |
+| **Shift+G** | 選択中の章をまとめて翻訳（再押下で中止） | ガイド全体をまとめて翻訳（再押下で中止） |
+| **Ctrl+G** *(macOS は Cmd+G)* | 開いているクエストを訳し直す | 開いているページを訳し直す |
+
+初回に翻訳を実行すると確認画面が表示され、同意すると翻訳エンジン（`llama.cpp`）とモデルが自動でダウンロードされます。
+
+## 主な特徴
+
+- **完全ローカル動作**: 外部 API や API キーは不要です。翻訳していないときは一定時間（既定 5 分）でエンジンを自動停止し、VRAM を解放します。
+- **訳文のキャッシュ共有**: 一度訳した文は保存され、次からは即座に表示されます。キャッシュはほかの Mod パックとも共有されます。
+- **翻訳の優先順位**: パック同梱の公式訳がある場合はそちらを優先します。自分で直した訳（上書き訳）はさらに優先されます。
+- **ゲーム言語と独立した翻訳**: Minecraft 本体は英語のまま、クエストやガイドだけ日本語で読むこともできます。
+- **アイテム名・Mod 名の保護**: アイテム名は「自動・オン・オフ」から選べます（オンで正式な翻訳名、オフで原文のまま。自動はゲーム言語が原文と同じならオフ、違えばオン）。翻訳後に Mod が名前を差し戻すため誤訳されません。Mod 名も既定で原文のまま保持します（設定で翻訳可）。
+- **自然な改行補正**: 日本語・中国語の文で、英語のアイテム名が途中で割れたり、句読点（「。」「、」など）が行頭に来たりするのを防ぎます。
+- **53 言語・文体対応**: PLaMo 3 Translate が対応する 53 言語に翻訳できます。日本語では文体（です・ます / だ・である）も切り替えられます。
 
 ## 動作環境
 
-- Minecraft 1.21.1 / NeoForge 21.1 以上
-- FTB Quests 2101.1 以上、GuideME 21.1 のどちらか、または両方（どちらも任意）
-- モデル: 0.8B / 2B（既定）/ 8B から選択。2B で VRAM 約 1.9 GB
-- GPU なしでも動きますが、遅くなります
+- **Minecraft / Mod ローダー**: Minecraft 1.21.1 / NeoForge 21.1 以上
+- **対象 Mod**: FTB Quests 2101.1 以上、GuideME 21.1 系（どちらか片方でも両方でも可、どちらも任意）
+- **自動ダウンロード対応 OS**: Windows（x64 / ARM64）、Linux（x64 / ARM64）、macOS（Apple Silicon）
+- **モデルと容量目安**: `0.8B`（約 0.6 GB）/ `2B`（約 1.8 GB・既定）/ `8B`（約 5.3 GB）から選択。既定の `2B` で VRAM 約 1.9 GB を使用します
+- **GPU**: Vulkan / CUDA（NVIDIA）/ Metal に対応。GPU なし（CPU のみ）でも動作しますが、翻訳に時間がかかります
+- **外部サーバー連携**: 設定を外部モード（`EXTERNAL`）に切り替えると、自前で起動した `llama-server` や LM Studio などの OpenAI 互換サーバーも利用できます
 
-## 状態
+## 設定とデータの保存先
 
-開発中です（Phase 0〜5 完了）。設計と計測結果は [docs/DESIGN.md](docs/DESIGN.md) と [docs/PHASE0.md](docs/PHASE0.md) にあります。
-
-| フェーズ | 内容 | 状態 |
-|---|---|---|
-| 0 | モデル・速度・品質の計測 | 完了 |
-| 1 | 翻訳の中心部分（書式タグの保持、キャッシュ、用語集） | 完了 |
-| 2 | NeoForge 1.21.1 版、G キー | 完了 |
-| 3 | 翻訳エンジンの自動ダウンロードと起動 | 完了 |
-| 4 | アイテム名の用語集、章ごとの翻訳、訳し直し、上書き訳、全言語対応 | 完了 |
-| 5 | GuideME のガイドブックの翻訳 | 完了 |
-| 6 | パック作者向けの訳の書き出し、ほかのバージョンへの移植 | 未着手 |
+- **設定変更**: ゲーム内の **Mods → Quest Quill → Config**、または `config/questquill-client.toml` から変更できます。
+- **上書き訳**: `config/questquill/overrides/<言語コード>.snbt`（例: `ja_jp.snbt`）に FTB Quests の言語ファイルと同じ書式で記述すると、公式訳・機械翻訳より優先して表示されます。
+- **キャッシュ・モデル・エンジンの保存先**（全インスタンス共有、`QUESTQUILL_HOME` 環境変数で変更可能）:
+  - Windows: `%LOCALAPPDATA%\questquill`
+  - macOS: `~/Library/Application Support/questquill`
+  - Linux: `~/.local/share/questquill`（`$XDG_DATA_HOME/questquill`）
 
 ## ビルド
 
 JDK 21 が必要です。
 
-```
-gradlew build      # Windows
+```bash
+.\gradlew build    # Windows (PowerShell)
 ./gradlew build    # Linux / macOS
 ```
 
-できた Mod は `neoforge-1.21.1/build/libs/` に出力されます。
+ビルドされた jar ファイルは `neoforge-1.21.1/build/libs/` に出力されます。
+
+## 開発状況
+
+開発中です（Phase 0〜5 完了）。設計の詳細は [docs/DESIGN.md](docs/DESIGN.md)、ベンチマーク結果は [docs/PHASE0.md](docs/PHASE0.md) にまとめています。
+
+| フェーズ | 内容 | 状態 |
+|---|---|---|
+| 0 | モデル・速度・品質の計測 | 完了 |
+| 1 | 翻訳の中心部分（書式タグの保持、キャッシュ、用語集） | 完了 |
+| 2 | NeoForge 1.21.1 版、G キーでの翻訳 | 完了 |
+| 3 | 翻訳エンジンの自動ダウンロードと起動 | 完了 |
+| 4 | アイテム名の用語集、章ごとの翻訳、訳し直し、上書き訳、全言語対応 | 完了 |
+| 5 | GuideME のガイドブックの翻訳 | 完了 |
+| 6 | ほかのバージョンへの移植 | 未着手 |
 
 ## ライセンス
 
-Mod のコードは [MIT License](LICENSE) です。モッドパックへの同梱も自由です。
+Mod 本体のコードは [MIT License](LICENSE) です。Mod パックへの同梱も自由です。
 
-Mod は llama.cpp（MIT License）とモデルを、プレイヤーの同意を得てからダウンロードします。jar には含みません。
+本 Mod は `llama.cpp`（MIT License）および翻訳モデルを jar に同梱せず、プレイヤーの同意を得たうえで初回にダウンロードします。
 
-PLaMo 3 Translate のモデルには [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) が適用されます（Mod はダウンロード前に同意を求めます）。
+PLaMo 3 Translate のモデルには [PLaMo Community License](https://plamo.preferredai.jp/info/plamo-community-license-en) が適用されます（ダウンロード前にゲーム内で同意を求めます）。
