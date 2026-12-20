@@ -465,6 +465,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
 6. Ports to other Minecraft versions / mod loaders. First Forge 1.20.1 (see "Port: Forge 1.20.1").
    Step 1 done: core compiled for Java 17; `TranslatorService`, `Overrides`, `Langs` and the
    glossary cache moved into core (`core/service`), so a port only adds the game side.
+   Step 2 done: `forge-1.20.1` translates quests (G, Shift+G, Ctrl+G, overrides, lang-key text).
 
 ## Port: Forge 1.20.1
 
@@ -477,29 +478,45 @@ Most large FTB packs are on Forge 1.20.1, which runs on Java 17. Test pack: Proj
 - **Build**: ModDevGradle's legacy Forge plugin, Java 17, mixin refmap (1.20.1 runs on SRG names).
 - **Events**: mostly one to one (`ScreenEvent`, `RegisterKeyMappingsEvent`, ...), the client tick is
   `TickEvent.ClientTickEvent` (phase END). Config: `ForgeConfigSpec` with the same keys.
+- **Gson**: core compiles against Gson 2.10, the one Minecraft 1.20.1 ships (1.21.1 ships 2.10.1;
+  `JsonObject.isEmpty()` is 2.10.1 only and crashed 1.20.1).
+- **Jar**: `reobfJar` renames calls to SRG names; the manifest's `MixinConfigs` is how Forge 1.20.1
+  finds the mixins in production (dev runs pass `--mixin.config`). A `pack.mcmeta` is needed for the
+  mod's lang files to load.
 - **Quest text**: FTB Quests 2001.x has no translation tables. Text sits in the quest objects
   (`rawTitle`, `rawSubtitle`, `rawDescription`, the chapter's `rawSubtitle`) and is parsed by
   `TextUtils.parseRawText` into cached components. The hook replaces the raw string right before
   it is parsed, at four places: `QuestObjectBase.getTitle`, `Quest.getSubtitle`,
   `Quest.getDescription`, and the chapter button's subtitle. Display only (never in edit mode),
   as on 1.21.1. After new translations the cached components are cleared (`clearCachedData`).
+  The quest panel cuts the description into pages from the raw lines (`buildDescriptionIndex`)
+  and shows the parsed ones: both read the same lines from the hook, so pages match also when an
+  override has more or fewer lines. The selected chapter has no getter (`QuestScreenAccessor`).
 - **Source language**: FTB Quests 2001.x does not record it; the text is taken as `en_us`.
 - **Lang-key text**: many 1.20.1 packs write only a key (`{ftbquests.chapter.x.quest1.title}`)
   and keep the text in resource-pack lang files (Project Infinity: all of it). core keeps
   `{...}` as an untranslated atom, so the port expands a line that is exactly one key first: if
   the target language's files have the key, that is the pack's own translation (shown, never
-  machine translated); else the source language's text is translated. Lang files are read
-  through the resource manager, as `GlossaryLoader` does.
+  machine translated); else the source language's text is translated. This is per line, so a
+  description the pack translated in part gets the rest machine translated. Lang files are read
+  through the resource manager, as `GlossaryLoader` does, off the main thread (`QuestLang`); the
+  keys wait for them once (`questquill.msg.loading_lang`).
 - **Overrides**: keyed like 1.21.1 (`quest.<id>.quest_desc`, ...), so a file works on both.
 - **Settings screen**: Forge 1.20.1 has no generic config screen; the port has its own, with the
   same sections, buttons, language list and "delete all".
 - **GuideME 20.1**: the same internal classes (`MutableGuide`, `ParsedGuidePage`,
   `PageCompiler`), so the guide support and the line wrap mixin carry over.
 - **Not in this port**: Patchouli; NeoForge 1.20.1 (should run the Forge jar, not checked).
+- **In-game check**: `gradlew :forge-1.20.1:runDevtest`, same properties as 1.21.1 (scripts
+  `quests` and `p4` so far). 1.20.1 shows an accessibility screen on first launch: put
+  `onboardAccessibility:false` in the run's `options.txt`. Checked with Project Infinity's quests
+  (`config/ftbquests/quests`, its `kubejs/assets/ftbquestlocalizer/lang` as a resource pack,
+  `targetLanguage = "ja_jp"`, English game) and BMC4's leftover plain-text quests
+  (`-Pdevtest.dir=run/devtest-bmc`): G, second G, override, Ctrl+G, Shift+G, Shift+G stop all PASS;
+  without FTB Quests the game starts.
 - **Steps**: (1) prepare core (done); (2) module, startup, keys, config file, managed server,
-  overlay, quest translation, checked with Project Infinity's lang-key quests and BMC4's leftover
-  plain-text quests copied into the dev run; (3) settings screen, GuideME, line wrap;
-  (4) whole-pack check, CI for both ports, release.
+  overlay, quest translation (done); (3) settings screen, GuideME, line wrap;
+  (4) whole-pack check in a real Forge install, release.
 
 ## In-game check (development)
 

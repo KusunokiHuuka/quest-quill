@@ -1,0 +1,18 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "package": "dev.questquill.forge.mixin",
+  "plugin": "dev.questquill.forge.mixin.QuillMixinPlugin",
+  "refmap": "questquill.refmap.json",
+  "compatibilityLevel": "JAVA_17",
+  "client": [
+    "ftbquests.BaseScreenAccessor",
+    "ftbquests.ChapterButtonMixin",
+    "ftbquests.QuestMixin",
+    "ftbquests.QuestObjectBaseMixin",
+    "ftbquests.QuestScreenAccessor"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

@@ -1,0 +1,35 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+
+[[mods]]
+modId = "questquill"
+version = "${mod_version}"
+displayName = "Quest Quill"
+authors = "KusunokiHuuka"
+logoFile = "questquill.png"
+description = '''
+Translates FTB Quests quest books with PLaMo 3 Translate, running locally.
+Press G in the quest book to translate the open quest.
+'''
+
+[[dependencies.questquill]]
+modId = "forge"
+mandatory = true
+versionRange = "[47.1.0,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.questquill]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[${minecraft_version},1.20.2)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.questquill]]
+modId = "ftbquests"
+mandatory = false
+versionRange = "[2001.4.0,)"
+ordering = "AFTER"
+side = "CLIENT"

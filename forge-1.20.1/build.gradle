@@ -1,0 +1,127 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev.legacyforge' version "${moddev_version}"
+}
+
+base {
+    archivesName = "questquill-forge-${forge_minecraft_version}"
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(17)
+}
+
+repositories {
+    maven {
+        url = 'https://maven.ftb.dev/releases'
+        content { includeGroup 'dev.ftb.mods' }
+    }
+    maven {
+        url = 'https://maven.architectury.dev'
+        content { includeGroup 'dev.architectury' }
+    }
+}
+
+def coreMain = project(':core').sourceSets.main
+
+// Scripted in-game check (gradlew :forge-1.20.1:runDevtest). Never part of the release jar.
+sourceSets {
+    devtest {
+        compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+legacyForge {
+    version = project.forge_version
+
+    addModdingDependenciesTo sourceSets.devtest
+
+    runs {
+        client {
+            client()
+            gameDirectory = project.file('run/client')
+            systemProperty 'forge.logging.console.level', 'info'
+        }
+        devtest {
+            client()
+            gameDirectory = project.file(findProperty('devtest.dir') ?: 'run/devtest')
+            systemProperty 'forge.logging.console.level', 'info'
+            systemProperty 'questquill.devtest', 'true'
+            ['quests', 'count', 'label', 'script', 'guide', 'page'].each { k ->
+                if (project.hasProperty("devtest.${k}")) {
+                    systemProperty "questquill.devtest.${k}", project.property("devtest.${k}")
+                }
+            }
+            // the test's cache and models, apart from the run folder
+            environment 'QUESTQUILL_HOME', project.file(findProperty('devtest.home') ?: 'run/devtest-home').absolutePath
+        }
+    }
+
+    mods {
+        questquill {
+            sourceSet sourceSets.main
+            // core is shipped inside the mod jar (see jar below), so in dev it belongs to the mod too
+            sourceSet coreMain
+            sourceSet sourceSets.devtest
+        }
+    }
+}
+
+// 1.20.1 runs on SRG names: mixins into Minecraft classes need a refmap
+mixin {
+    add sourceSets.main, 'questquill.refmap.json'
+    config 'questquill.mixins.json'
+}
+
+dependencies {
+    annotationProcessor 'org.spongepowered:mixin:0.8.5:processor'
+
+    compileOnly project(':core')
+    devtestCompileOnly project(':core')
+
+    modCompileOnly("dev.ftb.mods:ftb-quests-forge:${forge_ftbquests_version}") { transitive = false }
+    modCompileOnly("dev.ftb.mods:ftb-library-forge:${forge_ftblibrary_version}") { transitive = false }
+    modCompileOnly("dev.architectury:architectury-forge:${forge_architectury_version}") { transitive = false }
+
+    // Only for running in dev. -Pdevtest.without=ftbquests leaves FTB Quests out (it is optional:
+    // the mod must start without it).
+    def without = (findProperty('devtest.without') ?: '').split(',')*.trim()
+    if (!without.contains('ftbquests')) {
+        modRuntimeOnly("dev.ftb.mods:ftb-quests-forge:${forge_ftbquests_version}") { transitive = false }
+        modRuntimeOnly("dev.ftb.mods:ftb-library-forge:${forge_ftblibrary_version}") { transitive = false }
+        modRuntimeOnly("dev.ftb.mods:ftb-teams-forge:${forge_ftbteams_version}") { transitive = false }
+        modRuntimeOnly("dev.architectury:architectury-forge:${forge_architectury_version}") { transitive = false }
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 17
+    options.compilerArgs += ['-Xlint:all,-serial,-processing,-try,-classfile,-options']
+}
+
+processResources {
+    def props = [
+            mod_version      : project.version,
+            minecraft_version: forge_minecraft_version,
+    ]
+    inputs.properties props
+    filesMatching('META-INF/mods.toml') {
+        expand props
+    }
+}
+
+jar {
+    // Ship core's classes in the mod jar (Gson comes from Minecraft).
+    from(coreMain.output)
+    from(rootProject.file('LICENSE')) { rename { 'LICENSE_questquill' } }
+    manifest {
+        attributes(
+                'Implementation-Title': 'Quest Quill',
+                'Implementation-Version': project.version,
+                // how Forge 1.20.1 finds a mod's mixins in production (dev runs pass --mixin.config)
+                'MixinConfigs': 'questquill.mixins.json',
+        )
+    }
+}

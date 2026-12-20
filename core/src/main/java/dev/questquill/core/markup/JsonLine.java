@@ -76,7 +76,7 @@ public final class JsonLine extends MarkedLine {
     private JsonLine(TagSyntax syntax, List<Leaf> leaves) {
         super(syntax);
         this.leaves = leaves;
-        this.uniform = leaves.size() == 1 && leaves.get(0).isText() && !leaves.get(0).style().isEmpty();
+        this.uniform = leaves.size() == 1 && leaves.get(0).isText() && leaves.get(0).style().size() != 0;
         this.baseStyle = uniform ? new JsonObject() : baseStyle(leaves);
 
         List<Integer> styled = new ArrayList<>();
@@ -120,7 +120,7 @@ public final class JsonLine extends MarkedLine {
     }
 
     private boolean isTagged(Leaf l) {
-        return !uniform && !l.style().isEmpty() && !l.style().equals(baseStyle);
+        return !uniform && l.style().size() != 0 && !l.style().equals(baseStyle);
     }
 
     /** The style covering the most text, if no text is unstyled; otherwise empty. */
@@ -128,7 +128,7 @@ public final class JsonLine extends MarkedLine {
         java.util.Map<JsonObject, Integer> chars = new java.util.LinkedHashMap<>();
         for (Leaf l : leaves) {
             if (l.isText()) {
-                if (l.style().isEmpty()) {
+                if (l.style().size() == 0) {
                     return new JsonObject();
                 }
                 chars.merge(l.style(), l.text().length(), Integer::sum);
@@ -140,7 +140,7 @@ public final class JsonLine extends MarkedLine {
 
     /** Untagged text as a component: a plain string, or with the base style. */
     private JsonElement plain(String text) {
-        if (baseStyle.isEmpty()) {
+        if (baseStyle.size() == 0) {
             return new JsonPrimitive(text);
         }
         return new Leaf(baseStyle, text, null).toComponent(text);
@@ -196,7 +196,7 @@ public final class JsonLine extends MarkedLine {
                         content.add(en.getKey(), en.getValue().deepCopy());
                     }
                 }
-                if (!content.isEmpty() && !(content.size() == 1 && content.has("type"))) {
+                if (content.size() != 0 && !(content.size() == 1 && content.has("type"))) {
                     out.add(new Leaf(style, null, content));
                 }
             }
@@ -232,7 +232,7 @@ public final class JsonLine extends MarkedLine {
     }
 
     private static JsonObject merge(JsonObject parent, JsonObject child) {
-        if (child.isEmpty()) {
+        if (child.size() == 0) {
             return parent;
         }
         JsonObject m = parent.deepCopy();
