@@ -230,6 +230,24 @@ into an mdast tree and compiled to a document when a page is shown.
   every title. On a copy of the Continuum Field Manual (as a resource pack in `run/devtest`) the
   start page and "What Caused the Collapse" came out translated, headings and sidebar included.
 
+### Line wrapping of Japanese and Chinese text
+
+Minecraft's `StringSplitter` wraps only at spaces, and at the overflowing character when the line
+has none. Translated text mixes the two, so a line ended early at the last space, or a name like
+"Iron Ingot" was split across two lines. `LineBreakFinderMixin` keeps the game's break finder and
+asks `core/display/LineBreaks` where the line may end:
+
+- between any two characters where one is CJK, except before closing punctuation and small kana
+  (、。」ゃ...) or after opening punctuation (「（...);
+- once the line has CJK text, not at a space between two Latin words: a name goes to the next
+  line whole, and is split at its space only when nothing earlier on the line can break;
+- text without CJK characters wraps exactly as before (a unit test compares it with the game's
+  algorithm). Korean keeps wrapping at spaces.
+
+It applies to every `Font.split` while the mod is enabled (quest text, tooltips, other mods);
+GuideME lays out its own text with `java.text.BreakIterator` and is not affected. Checked with
+`-Pdevtest.script=wrap` through the game's font.
+
 ### Showing cached translations: `autoShowCached`
 
 | setting | values | default |
@@ -432,7 +450,8 @@ translation, screenshots again, presses `G` again, and writes what the book show
   from the copy.
 - `options.txt` (`lang:`), `config/questquill-client.toml` in `run/devtest` select the case.
 - Properties: `-Pdevtest.quests=<hex ids>`, `-Pdevtest.count=3`, `-Pdevtest.label=<name>`,
-  `-Pdevtest.script=quests|p4|config|guide` (`p4`: writes an override for the first quest, then
+  `-Pdevtest.script=quests|p4|config|guide|wrap` (`wrap`: Japanese text with English names through
+  `Font.split` at many widths, at the title screen; `p4`: writes an override for the first quest, then
   `Ctrl+G`, `Shift+G` on the smallest chapter, again, and `Shift+G` start/stop on the biggest;
   `guide`: `G`, `G`, `Shift+G` in a guide, `-Pdevtest.guide=<id>` (default the test guide
   `questquill:devtest`), with `-Pdevtest.page=<page id>` one more page instead of `Shift+G`, for

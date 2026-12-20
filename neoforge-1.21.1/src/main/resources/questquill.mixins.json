@@ -5,6 +5,8 @@
   "plugin": "dev.questquill.neoforge.mixin.QuillMixinPlugin",
   "compatibilityLevel": "JAVA_21",
   "client": [
+    "client.LineBreakFinderMixin",
+    "client.StringSplitterAccessor",
     "ftbquests.BaseScreenAccessor",
     "ftbquests.TranslationManagerAccessor",
     "ftbquests.TranslationManagerMixin",
