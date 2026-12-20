@@ -1,7 +1,7 @@
 package dev.questquill.neoforge;
 
 import com.mojang.logging.LogUtils;
-import dev.questquill.core.SharedPaths;
+import dev.questquill.core.DataPaths;
 import dev.questquill.neoforge.client.FtbQuestsSupport;
 import dev.questquill.neoforge.client.TranslateController;
 import dev.questquill.neoforge.client.TranslateUi;
@@ -123,7 +123,7 @@ public final class QuestQuill {
         } catch (IOException e) {
             LogUtils.getLogger().warn("Could not take over {}", oldToml, e);
         }
-        SharedPaths.adoptLegacy(config.resolve(SharedPaths.LEGACY_DIR_NAME),
+        DataPaths.adoptLegacy(config.resolve(DataPaths.LEGACY_DIR_NAME),
                 config.resolve(MOD_ID));
     }
 }

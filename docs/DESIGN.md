@@ -5,9 +5,21 @@ PLaMo 3 Translate supports, using it locally. Nothing is sent to an external ser
 was first built and measured for; nothing in the pipeline is specific to it (see "Languages").
 
 Formerly "FTB Quest Translate" (mod id `ftbqtranslate`). On first start the renamed mod moves the
-old shared folder (`%LOCALAPPDATA%\ftbqtranslate`, with the downloaded models), the old config
-file (`ftbqtranslate-client.toml`) and `config/ftbqtranslate/` to their new names. When the shared
-folder cannot be moved (an old game still running from it), it is used where it is.
+old config file (`ftbqtranslate-client.toml`) and `config/ftbqtranslate/` to their new names.
+
+**Where files go.** Everything the mod writes is in the game instance: `<game dir>/questquill/`
+(translation cache, llama.cpp runtime, models, download consent), `config/`, and the server log
+in `logs/`. Deleting the instance leaves nothing behind. The price: each instance downloads its
+own model. (`QUESTQUILL_HOME` picks another folder, for development runs.)
+
+Up to 0.1.1 the cache, runtime and models were in one folder shared by every instance
+(`%LOCALAPPDATA%\questquill`, or `ftbqtranslate` before the rename; `~/Library/Application
+Support/…` or `$XDG_DATA_HOME`/`~/.local/share/…` elsewhere). On start (on the io thread, before
+the cache loads) the mod moves that folder's `models/` and `runtime/` into the instance, file by
+file where the instance has none yet (a rename on one drive), and deletes the rest. The old
+cache is dropped: it mixed every instance's text and cannot be split. Whatever is in use (a game
+still running an old version) stays and is tried again at the next start. Not done when
+`QUESTQUILL_HOME` is set.
 
 ## Principles
 
@@ -87,9 +99,9 @@ string serves `/completion` (llama-server) and `/v1/chat/completions` (LM Studio
 
 **Cache.** Key = SHA-256 of (prompt version, model, languages, form, tag syntax) + the exact
 source line. Not keyed by quest id, so pack updates re-translate only changed lines. Stored as
-append-only JSONL in a shared folder (`%LOCALAPPDATA%\questquill\cache\`), last write wins,
-compacted when it grows 1.5x past its entries. A lock file serializes writers across game
-instances; a torn last line from a crash is skipped and never swallows the next append. The
+append-only JSONL in the instance (`questquill/cache/translations.jsonl`), last write wins,
+compacted when it grows 1.5x past its entries. A lock file serializes writers (two games
+started from one instance); a torn last line from a crash is skipped and never swallows the next append. The
 glossary is not in the key; a forced re-translation (`Ctrl+G`) overwrites an entry.
 
 **Glossary.** From all mods' `en_us`/`ja_jp`: only `item. block. fluid. entity. effect.
@@ -392,7 +404,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
   to a temp folder that is renamed into place, so a half-extracted runtime is never used.
 - Consent: before the first download the quest book shows what will be downloaded (only the
   missing bytes), where to, and the model license (PLaMo Community License, link button).
-  Agreeing writes `download-consent.txt` in the shared folder: asked once per computer. Nothing
+  Agreeing writes `download-consent.txt` in the instance's `questquill/`: asked once per instance. Nothing
   is asked when the files are already there.
 - `llama-server -m … --host 127.0.0.1 --port <free> -c <1024 × slots> --parallel <slots>
   -ngl <gpuLayers, 99> --no-webui --prio -1`, started on the first request after `G`, never
@@ -463,7 +475,7 @@ translation, screenshots again, presses `G` again, and writes what the book show
   big guides; PASS/FAIL lines in the report),
   `-Pdevtest.without=ftbquests,guideme` (leave book mods out; without FTB Quests only startup and
   the settings screen are checked),
-  `-Pdevtest.home=<dir>` (translation cache, default `run/devtest-home`, never the shared one).
+  `-Pdevtest.home=<dir>` (cache, runtime and models, default `run/devtest-home`).
 - `MANAGED` mode (default) installs into `run/devtest-home`: the first run shows the consent screen
   (the test accepts it) and downloads. Hard-link an existing model into
   `run/devtest-home/models/` to skip the 1.8 GB download (it is then only hashed). `EXTERNAL`

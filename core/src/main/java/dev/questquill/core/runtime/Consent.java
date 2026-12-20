@@ -7,8 +7,8 @@ import java.nio.file.Path;
 import java.time.Instant;
 
 /**
- * The player's agreement to download the model (and accept its license). Stored in the shared
- * folder, so it is asked once per computer, not once per game instance.
+ * The player's agreement to download the model (and accept its license). Stored next to the
+ * downloads, in the game instance: asked once per instance, since each downloads its own copy.
  */
 public final class Consent {
     private static final String FILE = "download-consent.txt";

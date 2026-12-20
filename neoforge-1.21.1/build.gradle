@@ -57,7 +57,7 @@ neoForge {
                     systemProperty "questquill.devtest.${k}", project.property("devtest.${k}")
                 }
             }
-            // keep the test's translation cache out of the shared folder
+            // the test's cache and models, apart from the run folder
             environment 'QUESTQUILL_HOME', project.file(findProperty('devtest.home') ?: 'run/devtest-home').absolutePath
         }
     }

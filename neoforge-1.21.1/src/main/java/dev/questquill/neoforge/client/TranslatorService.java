@@ -3,7 +3,7 @@ package dev.questquill.neoforge.client;
 import com.mojang.logging.LogUtils;
 import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
-import dev.questquill.core.SharedPaths;
+import dev.questquill.core.DataPaths;
 import dev.questquill.core.TranslatorSettings;
 import dev.questquill.core.cache.TranslationCache;
 import dev.questquill.core.engine.LlamaServerBackend;
@@ -72,27 +72,34 @@ public final class TranslatorService {
     }
 
     /**
-     * @param home      shared folder (cache, runtime, models)
-     * @param serverLog llama-server output; per game instance, since several may run a server
-     * @param overrides the player's own translations (per game instance)
+     * @param home      the mod's folder in the game instance (cache, runtime, models)
+     * @param serverLog llama-server output
+     * @param overrides the player's own translations
      */
     public TranslatorService(Path home, Path serverLog, Path overrides) {
         this.home = home;
-        this.cacheFile = SharedPaths.cacheFile(home);
+        this.cacheFile = DataPaths.cacheFile(home);
         this.serverLog = serverLog;
         this.overrides = new Overrides(overrides);
     }
 
     public static TranslatorService createDefault(Path gameDir) {
-        return new TranslatorService(SharedPaths.home(), gameDir.resolve("logs").resolve("questquill-llama-server.log"),
+        TranslatorService service = new TranslatorService(DataPaths.home(gameDir),
+                gameDir.resolve("logs").resolve("questquill-llama-server.log"),
                 gameDir.resolve("config").resolve("questquill").resolve("overrides"));
+        if (!DataPaths.overridden()) {
+            // before anything else on the io thread: the cache loads after it, and the engine is
+            // only installed once the cache is loaded, so nothing is downloaded that could be moved
+            service.io.execute(() -> DataPaths.oldSharedFolders().forEach(old -> DataPaths.retireOldShared(old, service.home)));
+        }
+        return service;
     }
 
     public Overrides overrides() {
         return overrides;
     }
 
-    /** The shared folder (cache, runtime, models). */
+    /** The mod's folder in the game instance (cache, runtime, models). */
     public Path home() {
         return home;
     }
