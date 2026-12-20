@@ -142,6 +142,11 @@ through it; no code path checks for Japanese except the `form` option, which onl
 - **Cut-off output** (`stop_type: limit`, OpenAI `finish_reason: length`) is a failed attempt: it
   is retried and then left original, never cached.
 - **Joining lines** in an answer uses no space for Japanese, Chinese, Thai, Khmer and Burmese.
+- **Spaces between Japanese or Chinese words** are dropped (`markup/CjkSpaces`): translating an
+  English name word by word ("Electric Blast Furnace metal"), the model sometimes keeps its spaces
+  ("電気 溶鉱炉 金属"). A space goes when the nearest characters on both sides are CJK, tags looked
+  through; next to Latin text or digits it stays, and names put back by `NameGuard` keep their own
+  spelling. Thai, Khmer and Burmese are left alone: their spaces separate phrases.
 - **Glossary**: for a non-Latin target, a name not written in its script is an untranslated
   entry and skipped (`Anvil` in a Korean file); for Latin targets only names identical to the
   source are. Target names may be one character long (金床 has two), source names need three.

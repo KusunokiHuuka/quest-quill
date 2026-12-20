@@ -121,6 +121,21 @@ public final class NameGuard {
      * own words where a tag went missing.
      */
     public Optional<String> restore(String output, boolean strict) {
+        return restore(output, strict, false);
+    }
+
+    /**
+     * {@link #restore(String, boolean)}, and with {@code dropCjkSpaces} also without the spaces
+     * the model left between Japanese or Chinese words ({@link CjkSpaces}); the names put back
+     * keep theirs.
+     */
+    public Optional<String> restore(String output, boolean strict, boolean dropCjkSpaces) {
+        List<int[]> kept = new ArrayList<>();
+        Optional<String> restored = restore(output, strict, kept);
+        return dropCjkSpaces ? restored.map(r -> CjkSpaces.drop(r, syntax, kept)) : restored;
+    }
+
+    private Optional<String> restore(String output, boolean strict, List<int[]> kept) {
         if (names.isEmpty()) {
             return Optional.of(output);
         }
@@ -138,9 +153,13 @@ public final class NameGuard {
             if (atom) {
                 // collapsed to <4/>: still the name
                 sb.append(output, pos, m.start());
-                sb.append(name.lineTag()
-                        ? syntax.open(name.id()) + name.replacement() + syntax.close(name.id())
-                        : name.replacement());
+                if (name.lineTag()) {
+                    sb.append(syntax.open(name.id()));
+                }
+                append(sb, name.replacement(), kept);
+                if (name.lineTag()) {
+                    sb.append(syntax.close(name.id()));
+                }
                 pos = m.end();
                 seen.add(name.id());
                 continue;
@@ -181,9 +200,11 @@ public final class NameGuard {
             }
             sb.append(output, pos, m.start());
             if (name.lineTag()) {
-                sb.append(m.group()).append(name.replacement()).append(closing.group());
+                sb.append(m.group());
+                append(sb, name.replacement(), kept);
+                sb.append(closing.group());
             } else {
-                sb.append(name.replacement());
+                append(sb, name.replacement(), kept);
             }
             pos = closing.end();
             m.region(pos, output.length());
@@ -194,6 +215,11 @@ public final class NameGuard {
             return Optional.empty();
         }
         return Optional.of(sb.toString());
+    }
+
+    private static void append(StringBuilder sb, String name, List<int[]> kept) {
+        kept.add(new int[]{sb.length(), sb.length() + name.length()});
+        sb.append(name);
     }
 
     private Matcher closeTag(String output, int from, int id) {
