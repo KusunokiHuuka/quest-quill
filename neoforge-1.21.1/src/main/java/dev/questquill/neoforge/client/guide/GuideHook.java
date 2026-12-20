@@ -3,9 +3,10 @@ package dev.questquill.neoforge.client.guide;
 import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
 import dev.questquill.core.display.DisplayState;
+import dev.questquill.core.service.Langs;
+import dev.questquill.core.service.TranslatorService;
 import dev.questquill.neoforge.TranslateConfig;
-import dev.questquill.neoforge.client.Langs;
-import dev.questquill.neoforge.client.TranslatorService;
+import dev.questquill.neoforge.client.TargetLanguage;
 import dev.questquill.neoforge.mixin.guideme.ParsedGuidePageAccessor;
 import guideme.compiler.Frontmatter;
 import guideme.compiler.FrontmatterNavigation;
@@ -59,7 +60,7 @@ public final class GuideHook {
         if (!state(pageKey(guideId, original.getId())).showsTranslation(TranslateConfig.AUTO_SHOW_CACHED.get())) {
             return original;
         }
-        Langs langs = Langs.forSource(original.getLanguage());
+        Langs langs = TargetLanguage.langs(original.getLanguage());
         if (langs == null) {
             return original;
         }
@@ -187,7 +188,7 @@ public final class GuideHook {
     }
 
     private static ParsedGuidePage withTranslatedTitle(ParsedGuidePage page) {
-        Langs langs = Langs.forSource(page.getLanguage());
+        Langs langs = TargetLanguage.langs(page.getLanguage());
         LineTranslator lines = langs == null ? null : lines(langs);
         if (lines == null) {
             return page;

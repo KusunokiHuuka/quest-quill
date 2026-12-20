@@ -29,12 +29,12 @@ still running an old version) stays and is tried again at the next start. Not do
   build (the glossary is built right before the first translation). The only earlier work is loading the cache file when the quest book first opens, and only
   if `autoShowCached` is on (see Phase 2).
 - Inference runs in a separate process (`llama-server`). Minecraft's threads never wait on it.
-- A line is translated once. The result is cached on disk and reused across modpacks and Minecraft versions.
+- A line is translated once. The result is cached on disk in the instance and reused from then on.
 
 ## Layout
 
 ```
-core/             Minecraft-independent Java 21 (unit tested). Shared by every port.
+core/             Minecraft-independent, compiled for Java 17 (unit tested). Shared by every port.
   markup/         FTB text formats -> tagged text for the model -> rebuilt line
   prompt/         PFML3 prompt (PLaMo 3's native format), language codes
   engine/         HTTP backends (llama-server, OpenAI-compatible chat)
@@ -42,9 +42,12 @@ core/             Minecraft-independent Java 21 (unit tested). Shared by every p
   cache/          JSONL translation cache
   glossary/       mod item/block names (en -> ja, or en -> en with translateItemNames OFF) matched per line
   schedule/       priority queue with bounded concurrency
-  LineTranslator, QuestTextTranslator
+  service/        TranslatorService (cache, glossary, overrides, backend), Langs, Overrides,
+                  GlossaryCache; the port gives it ServiceSettings and a GlossaryCache.Source
+  LineTranslator, QuestTextTranslator, CoreLog (java.util.logging -> the game's log)
 neoforge-1.21.1/  Phase 2: mixins, keys, screen refresh, config. One such module per MC version.
-  client/         TranslateUi (keys, overlay, engine start, sending), TranslatorService, config screens
+  client/         TranslateUi (keys, overlay, engine start, sending), config screens,
+                  ConfigSettings + GlossaryLoader (what core's service reads from the game)
   client/         TranslateController + QuestTextHook: FTB Quests (only when it is loaded)
   client/guide/   GuideController + GuideHook + GuideMarkdown: GuideME (only when it is loaded)
   mixin/          per book mod; QuillMixinPlugin applies each set only when its mod is there
@@ -459,7 +462,44 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
    stopped it (12/145 done); English game + `ja_jp` target kept "Fusion Reactor", "Plasma
    Turbine", "IV Energy Input Hatch" in English inside the Japanese text.
 5. GuideME guides — done (see "Guide books"); FTB Quests and GuideME both optional.
-6. Ports to other Minecraft versions / mod loaders.
+6. Ports to other Minecraft versions / mod loaders. First Forge 1.20.1 (see "Port: Forge 1.20.1").
+   Step 1 done: core compiled for Java 17; `TranslatorService`, `Overrides`, `Langs` and the
+   glossary cache moved into core (`core/service`), so a port only adds the game side.
+
+## Port: Forge 1.20.1
+
+Most large FTB packs are on Forge 1.20.1, which runs on Java 17. Test pack: Project Infinity
+(Forge 47.4, FTB Quests 2001.4.22, GuideME 20.1.15, AE2 15.4 whose guide is a GuideME guide).
+
+- **Module** `forge-1.20.1` next to `neoforge-1.21.1`. core is shared as is. The game side is
+  copied and adapted rather than shared: the two versions differ in many small APIs. Same
+  storage, keys, config file keys, overrides format and lang files. One release, one jar per port.
+- **Build**: ModDevGradle's legacy Forge plugin, Java 17, mixin refmap (1.20.1 runs on SRG names).
+- **Events**: mostly one to one (`ScreenEvent`, `RegisterKeyMappingsEvent`, ...), the client tick is
+  `TickEvent.ClientTickEvent` (phase END). Config: `ForgeConfigSpec` with the same keys.
+- **Quest text**: FTB Quests 2001.x has no translation tables. Text sits in the quest objects
+  (`rawTitle`, `rawSubtitle`, `rawDescription`, the chapter's `rawSubtitle`) and is parsed by
+  `TextUtils.parseRawText` into cached components. The hook replaces the raw string right before
+  it is parsed, at four places: `QuestObjectBase.getTitle`, `Quest.getSubtitle`,
+  `Quest.getDescription`, and the chapter button's subtitle. Display only (never in edit mode),
+  as on 1.21.1. After new translations the cached components are cleared (`clearCachedData`).
+- **Source language**: FTB Quests 2001.x does not record it; the text is taken as `en_us`.
+- **Lang-key text**: many 1.20.1 packs write only a key (`{ftbquests.chapter.x.quest1.title}`)
+  and keep the text in resource-pack lang files (Project Infinity: all of it). core keeps
+  `{...}` as an untranslated atom, so the port expands a line that is exactly one key first: if
+  the target language's files have the key, that is the pack's own translation (shown, never
+  machine translated); else the source language's text is translated. Lang files are read
+  through the resource manager, as `GlossaryLoader` does.
+- **Overrides**: keyed like 1.21.1 (`quest.<id>.quest_desc`, ...), so a file works on both.
+- **Settings screen**: Forge 1.20.1 has no generic config screen; the port has its own, with the
+  same sections, buttons, language list and "delete all".
+- **GuideME 20.1**: the same internal classes (`MutableGuide`, `ParsedGuidePage`,
+  `PageCompiler`), so the guide support and the line wrap mixin carry over.
+- **Not in this port**: Patchouli; NeoForge 1.20.1 (should run the Forge jar, not checked).
+- **Steps**: (1) prepare core (done); (2) module, startup, keys, config file, managed server,
+  overlay, quest translation, checked with Project Infinity's lang-key quests and BMC4's leftover
+  plain-text quests copied into the dev run; (3) settings screen, GuideME, line wrap;
+  (4) whole-pack check, CI for both ports, release.
 
 ## In-game check (development)
 

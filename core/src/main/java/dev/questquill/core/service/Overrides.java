@@ -1,9 +1,7 @@
-package dev.questquill.neoforge.client;
+package dev.questquill.core.service;
 
-import com.mojang.logging.LogUtils;
 import dev.questquill.core.ftbq.SnbtLangReader;
 import org.jetbrains.annotations.Nullable;
-import org.slf4j.Logger;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -14,6 +12,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.logging.Level;
+import java.util.logging.Logger;
 
 /**
  * The player's own translations: {@code config/questquill/overrides/<locale>.snbt}, in the
@@ -24,7 +24,7 @@ import java.util.Optional;
  * <p>Re-read when the file changes, checked each time the quest book opens.
  */
 public final class Overrides {
-    private static final Logger LOG = LogUtils.getLogger();
+    private static final Logger LOG = Logger.getLogger(Overrides.class.getName());
     private static final String README = """
             Your own quest translations, shown instead of the pack's translation and the machine translation.
 
@@ -106,10 +106,10 @@ public final class Overrides {
                 text = text.substring(1);
             }
             entries = Map.copyOf(SnbtLangReader.read(text));
-            LOG.info("Quest translation overrides: {} entries from {}", entries.size(), f);
+            LOG.info("Quest translation overrides: " + entries.size() + " entries from " + f);
             return Change.LOADED;
         } catch (IOException | RuntimeException e) {
-            LOG.warn("Could not read {}", f, e);
+            LOG.log(Level.WARNING, "Could not read " + f, e);
             error = e.getMessage() != null ? e.getMessage() : e.toString();
             entries = Map.of();
             return Change.FAILED;
@@ -145,7 +145,7 @@ public final class Overrides {
             Files.createDirectories(dir);
             Files.writeString(readme, README, StandardCharsets.UTF_8);
         } catch (IOException e) {
-            LOG.debug("Could not create {}", readme, e);
+            LOG.log(Level.FINE, "Could not create " + readme, e);
         }
     }
 }

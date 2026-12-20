@@ -11,6 +11,9 @@ import dev.ftb.mods.ftbquests.quest.translation.TranslationTable;
 import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
 import dev.questquill.core.display.DisplayState;
+import dev.questquill.core.service.Langs;
+import dev.questquill.core.service.Overrides;
+import dev.questquill.core.service.TranslatorService;
 import dev.questquill.neoforge.TranslateConfig;
 import dev.questquill.neoforge.mixin.ftbquests.TranslationManagerAccessor;
 import org.jetbrains.annotations.Nullable;
@@ -156,17 +159,17 @@ public final class QuestTextHook {
      */
     @Nullable
     public static Langs langs(BaseQuestFile file) {
-        return Langs.forSource(file.getFallbackLocale());
+        return TargetLanguage.langs(file.getFallbackLocale());
     }
 
     /** The target or quest-text locale when the model cannot translate it, else null. */
     @Nullable
     public static String unsupportedLocale(BaseQuestFile file) {
-        return Langs.unsupportedLocale(file.getFallbackLocale());
+        return TargetLanguage.unsupportedLocale(file.getFallbackLocale());
     }
 
     public static String targetLocale() {
-        return Langs.configuredTarget();
+        return TargetLanguage.configured();
     }
 
     /** Same as FTB's private {@code TranslationManager.makeKey}. */
