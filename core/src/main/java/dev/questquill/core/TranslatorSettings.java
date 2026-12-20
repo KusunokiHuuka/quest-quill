@@ -21,7 +21,7 @@ public record TranslatorSettings(String modelId, String sourceLang, String targe
                                  TagSyntax tagSyntax, int glossaryLimit, boolean keepNames) {
 
     /** Bump when prompt construction or markup handling changes the output. */
-    public static final int PROMPT_VERSION = 2; // 2: names wrapped and restored (NameGuard)
+    public static final int PROMPT_VERSION = 3; // 2: names wrapped and restored (NameGuard); 3: coloured names found and guarded
 
     public TranslatorSettings {
         Objects.requireNonNull(modelId);

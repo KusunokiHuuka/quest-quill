@@ -305,6 +305,11 @@ public final class LegacyLine extends MarkedLine {
     }
 
     @Override
+    public boolean uniformlyStyled() {
+        return uniform;
+    }
+
+    @Override
     public int styledCount() {
         return segOfStyled.length;
     }

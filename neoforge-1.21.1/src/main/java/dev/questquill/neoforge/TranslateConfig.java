@@ -27,6 +27,13 @@ public final class TranslateConfig {
         PLAIN
     }
 
+    public enum ItemNames {
+        /** OFF while the game language is the quest text's language (its names match JEI), else ON. */
+        AUTO,
+        ON,
+        OFF
+    }
+
 
     private static final List<String> MODEL_SIZES = ModelCatalog.SIZES;
 
@@ -36,7 +43,7 @@ public final class TranslateConfig {
     public static final ModConfigSpec.ConfigValue<String> TARGET_LANGUAGE;
     public static final ModConfigSpec.BooleanValue AUTO_SHOW_CACHED;
     public static final ModConfigSpec.EnumValue<Form> FORM;
-    public static final ModConfigSpec.BooleanValue TRANSLATE_ITEM_NAMES;
+    public static final ModConfigSpec.EnumValue<ItemNames> TRANSLATE_ITEM_NAMES;
     public static final ModConfigSpec.EnumValue<Mode> MODE;
     public static final ModConfigSpec.ConfigValue<String> MODEL;
     public static final ModConfigSpec.EnumValue<Accelerator> ACCELERATOR;
@@ -74,13 +81,14 @@ public final class TranslateConfig {
                 .defineEnum("form", Form.POLITE);
         TRANSLATE_ITEM_NAMES = b.comment(
                         "Item, block and other names in translated text.",
-                        "true: the translation language's official names, from the mods' own language files",
-                        "      (Furnace -> かまど).",
-                        "false: names stay exactly as in the quest text (Furnace), e.g. to match JEI while",
-                        "       the game runs in English.",
+                        "ON: the translation language's official names, from the mods' own language files",
+                        "    (Furnace -> かまど).",
+                        "OFF: names stay exactly as in the quest text (Furnace), e.g. to match JEI while",
+                        "     the game runs in English.",
+                        "AUTO: OFF while the game language is the quest text's language, else ON.",
                         "Either way the name is put in after translation, so the model cannot mistranslate it.")
                 .translation("questquill.configuration.translateItemNames")
-                .define("translateItemNames", true);
+                .defineEnum("translateItemNames", ItemNames.AUTO);
         b.pop();
 
         b.push("engine");

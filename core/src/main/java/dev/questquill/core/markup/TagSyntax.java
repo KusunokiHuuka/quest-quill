@@ -41,6 +41,15 @@ public enum TagSyntax {
         return atom.formatted(id);
     }
 
+    /** The id in group 2, also written in full-width digits. */
+    static int id(String digits) {
+        int v = 0;
+        for (int i = 0; i < digits.length(); i++) {
+            v = v * 10 + Character.getNumericValue(digits.charAt(i));
+        }
+        return v;
+    }
+
     /** Group 1: leading slash (close tag). Group 2: id. Group 3: trailing slash (atom). */
     Pattern pattern() {
         return pattern;

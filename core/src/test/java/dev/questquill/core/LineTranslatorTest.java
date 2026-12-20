@@ -243,4 +243,46 @@ class LineTranslatorTest {
         LineTranslator off = translator(b, id, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 16, true));
         assertEquals("鉄をFurnaceで製錬する。", run(off, "Smelt iron in a Furnace.").text());
     }
+
+    @Test
+    void aColouredNameAfterTheIsFoundAndPutBack() throws Exception {
+        GlossaryIndex g = GlossaryIndex.build(Map.of("block.minecraft.furnace", "Furnace"), Map.of("block.minecraft.furnace", "かまど"),
+                GlossaryIndex::isNameKey, "ja");
+        // "The &aFurnace&r is ...": the model writes 炉 inside the colour tag
+        FakeBackend b = new FakeBackend(s -> s.replace("The <1>Furnace</1> is the most basic start.", "<1>炉</1>は最も基本的な出発点です。"));
+        LineTranslator on = translator(b, g, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 16, false));
+        assertEquals("&aかまど&rは最も基本的な出発点です。", run(on, "The &aFurnace&r is the most basic start.").text());
+    }
+
+    @Test
+    void keptNamesIncludeColouredCapitalisedRunsMissingFromTheGlossary() throws Exception {
+        GlossaryIndex id = GlossaryIndex.buildIdentity(Map.of("block.minecraft.furnace", "Furnace",
+                "block.mod.coal_block", "Charcoal Block", "item.ae2.bus", "Import Bus"), GlossaryIndex::isNameKey);
+        FakeBackend b = new FakeBackend(s -> s.replace("Break the <1>Creosote Coated Charcoal Block</1>.",
+                "<1>クレオソート木炭ブロック</1>を壊す。")
+                .replace("Gain <1>Grid Power</1>.", "<1>グリッド電力</1>を得る。")
+                .replace("Learn <1>Metallurgy</1>.", "<1>冶金学</1>を学ぶ。")
+                .replace("Read This First", "最初に読んで")
+                .replace("Use a <1>Storage Bus.</1>", "<1>ストレージバス。</1>を使う")
+                .replace("Creosote Coated Charcoal Block", "クレオソート木炭ブロック"));
+        LineTranslator off = translator(b, id, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 16, true));
+        assertEquals("&aCreosote Coated Charcoal Block&rを壊す。", run(off, "Break the &aCreosote Coated Charcoal Block&r.").text());
+        assertEquals("&aグリッド電力&rを得る。", run(off, "Gain &aGrid Power&r.").text(), "no item name ends in Power");
+        assertEquals("&a冶金学&rを学ぶ。", run(off, "Learn &aMetallurgy&r.").text(), "one word: a concept, translated");
+        assertEquals("&c最初に読んで", run(off, "&cRead This First").text(), "an emphasis, not a name");
+        // punctuation inside the run stays, the name in it is kept
+        assertEquals("&aStorage Bus.&rを使う", run(off, "Use a &aStorage Bus.&r").text());
+        // a line in one colour has no tags, its text is still recognised as a name
+        assertEquals("&aCreosote Coated Charcoal Block", run(off, "&aCreosote Coated Charcoal Block").text());
+    }
+
+    @Test
+    void namesBeyondTheLimitAreGuardedButNotListed() throws Exception {
+        GlossaryIndex g = GlossaryIndex.build(Map.of("block.a.furnace", "Furnace", "block.a.chest", "Chest", "block.a.hopper", "Hopper"),
+                Map.of("block.a.furnace", "かまど", "block.a.chest", "チェスト", "block.a.hopper", "ホッパー"), GlossaryIndex::isNameKey, "ja");
+        FakeBackend b = new FakeBackend(s -> s.replace("<1>Furnace</1>, <2>Chest</2> and <3>Hopper</3>", "<1>炉</1>、<2>箱</2>、<3>漏斗</3>"));
+        LineTranslator on = translator(b, g, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 1, false));
+        assertEquals("&aかまど&r、&bチェスト&r、&cホッパー&r", run(on, "&aFurnace&r, &bChest&r and &cHopper&r").text());
+        assertEquals(1, b.prompts.get(0).split("ホッパー|チェスト|かまど", -1).length - 1, "one glossary entry in the prompt");
+    }
 }

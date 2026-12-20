@@ -19,7 +19,7 @@ class TranslatorSettingsTest {
 
     @Test
     void fingerprintFormat() {
-        assertEquals("v2|m|en>ja|polite|ANGLE",
+        assertEquals("v3|m|en>ja|polite|ANGLE",
                 new TranslatorSettings("m", "en", "ja", "polite", TagSyntax.ANGLE, 16, false).fingerprint());
     }
 }

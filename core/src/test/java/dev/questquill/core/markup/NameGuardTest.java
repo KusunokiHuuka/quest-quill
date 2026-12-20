@@ -18,8 +18,10 @@ class NameGuardTest {
     void wrapsCapitalisedMentionsLongestFirst() {
         NameGuard g = NameGuard.wrap("Build a <1>Bronze Furnace</1>, then 2 Furnaces. Any furnace works.", TERMS, true,
                 TagSyntax.ANGLE, 2);
-        assertEquals("Build a <1><2>Bronze Furnace</2></1>, then 2 <3>Furnaces</3>. Any furnace works.", g.source());
+        // the styled run holds exactly the name: its own tag is the name tag, nothing nested
+        assertEquals("Build a <1>Bronze Furnace</1>, then 2 <2>Furnaces</2>. Any furnace works.", g.source());
         assertEquals(2, g.count());
+        assertTrue(g.addsTags());
     }
 
     @Test
@@ -38,8 +40,30 @@ class NameGuardTest {
     }
 
     @Test
-    void lineTagsAreLeftAlone() {
-        NameGuard g = NameGuard.wrap("<1>Bronze Furnace</1>", TERMS, true, TagSyntax.ANGLE, 2);
+    void aStyledRunThatIsTheNameGetsTheNameKeepingItsTag() {
+        // "The &aFurnace&r is ...": the model used to drop a nested tag here and write 炉
+        NameGuard g = NameGuard.wrap("The <1>Furnace</1> is the most basic start.", TERMS, false, TagSyntax.ANGLE, 2);
+        assertEquals("The <1>Furnace</1> is the most basic start.", g.source());
+        assertEquals(1, g.count());
+        assertTrue(!g.addsTags());
+        assertEquals(Optional.of("<1>かまど</1>は最も基本的な出発点です。"), g.restore("<1>炉</1>は最も基本的な出発点です。", true));
+        assertEquals(Optional.of("<1>かまど</1>は出発点"), g.restore("<1/>は出発点", true));
+        // the line's tag lost: strict fails, lenient leaves it to the line's own rebuild
+        assertTrue(g.restore("炉は出発点", true).isEmpty());
+        assertEquals(Optional.of("炉は出発点"), g.restore("炉は出発点", false));
+    }
+
+    @Test
+    void punctuationAroundTheNameInItsRunStays() {
+        NameGuard g = NameGuard.wrap("<1>Furnace:</1> smelts.", TERMS, false, TagSyntax.ANGLE, 2);
+        assertEquals("<1>Furnace:</1> smelts.", g.source());
+        assertEquals(Optional.of("<1>かまど:</1>製錬する"), g.restore("<1>炉：</1>製錬する", true));
+    }
+
+    @Test
+    void aNameInsideALongerStyledRunGetsItsOwnTag() {
+        NameGuard g = NameGuard.wrap("<1>a Bronze Furnace</1>", TERMS, true, TagSyntax.ANGLE, 2);
+        assertEquals("<1>a <2>Bronze Furnace</2></1>", g.source());
         assertEquals(Optional.of("<1>Bronze Furnace</1>を作る"), g.restore("<1><2>ブロンズ炉</2></1>を作る", true));
     }
 
@@ -53,7 +77,7 @@ class NameGuardTest {
 
     @Test
     void swappedNestingNeverDeletesTheLineTags() {
-        NameGuard g = NameGuard.wrap("<1>Bronze Furnace</1>", TERMS, false, TagSyntax.ANGLE, 2);
+        NameGuard g = NameGuard.wrap("<1>a Bronze Furnace</1>", TERMS, false, TagSyntax.ANGLE, 2);
         String swapped = "<2><1>ブロンズ炉</1></2>を作る";
         assertTrue(g.restore(swapped, true).isEmpty());
         // lenient: the name tag is dropped, the line's own tags and the model's words stay

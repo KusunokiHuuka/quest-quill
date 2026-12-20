@@ -38,6 +38,7 @@ final class ModLangGlossary {
         Map<String, String> en = new HashMap<>(vanillaEn);
         Map<String, String> ja = new HashMap<>(vanillaJa);
         int jars = 0;
+        List<String> modNames = new java.util.ArrayList<>();
         List<Path> files;
         try (Stream<Path> s = Files.list(modsDir)) {
             files = s.filter(p -> p.toString().endsWith(".jar")).sorted().toList();
@@ -45,6 +46,7 @@ final class ModLangGlossary {
         for (Path jar : Stream.concat(files.stream(), extraJars.stream()).toList()) {
             try (ZipFile zip = new ZipFile(jar.toFile())) {
                 jars++;
+                modNames.addAll(modNames(zip));
                 Enumeration<? extends ZipEntry> entries = zip.entries();
                 while (entries.hasMoreElements()) {
                     ZipEntry e = entries.nextElement();
@@ -63,9 +65,34 @@ final class ModLangGlossary {
                 // not a readable jar
             }
         }
-        GlossaryIndex index = GlossaryIndex.build(en, ja, GlossaryIndex::isNameKey, "ja");
-        GlossaryIndex identity = GlossaryIndex.buildIdentity(en, GlossaryIndex::isNameKey);
+        // mod names stay as they are, as in the game (GlossaryLoader)
+        GlossaryIndex index = GlossaryIndex.build(en, ja, GlossaryIndex::isNameKey, "ja").withKeptNames(modNames);
+        GlossaryIndex identity = GlossaryIndex.buildIdentity(en, GlossaryIndex::isNameKey).withKeptNames(modNames);
         return new Built(index, identity, jars, en.size(), ja.size(), (System.nanoTime() - t0) / 1_000_000);
+    }
+
+    private static final java.util.regex.Pattern DISPLAY_NAME =
+            java.util.regex.Pattern.compile("(?m)^\\s*displayName\\s*=\\s*\"([^\"]+)\"");
+
+    /** displayName lines of the jar's mods.toml (NeoForge or Forge). */
+    static List<String> modNames(ZipFile zip) {
+        List<String> out = new java.util.ArrayList<>();
+        for (String toml : List.of("META-INF/neoforge.mods.toml", "META-INF/mods.toml")) {
+            ZipEntry e = zip.getEntry(toml);
+            if (e == null) {
+                continue;
+            }
+            try (var in = zip.getInputStream(e)) {
+                var m = DISPLAY_NAME.matcher(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                while (m.find()) {
+                    out.add(m.group(1));
+                }
+            } catch (IOException ex) {
+                // unreadable: no names
+            }
+            break;
+        }
+        return out;
     }
 
     static void readInto(Reader r, Map<String, String> target) {

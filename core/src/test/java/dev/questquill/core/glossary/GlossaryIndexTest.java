@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -59,6 +60,35 @@ class GlossaryIndexTest {
         assertEquals(List.of(new GlossaryEntry("Light", "ライト")), index.match("Place a Light block.", 16));
         assertEquals(List.of(new GlossaryEntry("Light", "ライト")), index.match("Light", 16), "a title that is just the term");
         assertTrue(index.match("Read about Light Engineering here.", 16).isEmpty(), "part of a longer name");
+        // a capitalised "The" starts the sentence, it does not make "The Light" a longer name
+        assertEquals(List.of(new GlossaryEntry("Light", "ライト")), index.match("The Light is the start.", 16));
+        assertTrue(index.match("Ask Light Engineering.", 16).isEmpty());
+    }
+
+    @Test
+    void keptNamesAreAddedAsThemselves() {
+        GlossaryIndex g = index.withKeptNames(List.of("Modern Industrialization", "Light", "AE"));
+        assertEquals(Optional.of(new GlossaryEntry("Modern Industrialization", "Modern Industrialization")), g.whole("Modern Industrialization"));
+        assertEquals(Optional.of(new GlossaryEntry("Light", "ライト")), g.whole("Light"), "an item name keeps its entry");
+        assertEquals(index.size() + 1, g.size(), "too short names are skipped");
+    }
+
+    @Test
+    void oneWordModNamesOnlyAsAWholeAndNeverAsNameEndings() {
+        GlossaryIndex g = index.withKeptNames(List.of("Create", "Mod Core Lib"));
+        assertEquals(Optional.of(new GlossaryEntry("Create", "Create")), g.whole("Create"), "a coloured &eCreate&r");
+        assertEquals(List.of(new GlossaryEntry("Create", "Create")), g.match("Create", 16), "a title that is just the name");
+        assertTrue(g.match("You can then Create a contraption.", 16).isEmpty(), "mid-sentence: a word, not the mod");
+        assertTrue(!g.endsAName("Lib"), "mod names do not teach what item names end with");
+        assertTrue(g.endsAName("Reactors"));
+    }
+
+    @Test
+    void wholeTextIsATerm() {
+        assertEquals(Optional.of(new GlossaryEntry("Light", "ライト")), index.whole("Light"));
+        assertEquals(Optional.of(new GlossaryEntry("Fusion Reactor", "核融合炉")), index.whole("Fusion Reactors"));
+        assertTrue(index.whole("Fusion").isEmpty());
+        assertTrue(index.whole("Light Engineering").isEmpty());
     }
 
     @Test
