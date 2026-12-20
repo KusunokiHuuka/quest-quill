@@ -9,7 +9,8 @@ FTB Quests のクエストと、GuideME のガイドブック（Applied Energist
 
 ## 使い方
 
-クライアント専用の Mod です。マルチプレイでも自分の `mods` フォルダに入れるだけで使えます（サーバーへの導入は不要）。
+[リリースのページ](https://github.com/KusunokiHuuka/quest-quill/releases) から jar をダウンロードし、`mods` フォルダに入れてください。
+クライアント専用の Mod です。マルチプレイでも自分の PC に入れるだけで使えます（サーバーへの導入は不要）。
 
 クエスト画面または GuideME のガイド画面で、以下のキーを押して操作します（キー割り当ては Minecraft の設定から変更できます）。
 
