@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 /**
- * Installs llama.cpp and the model into the shared folder:
+ * Installs llama.cpp and the model into the mod's folder in the game instance:
  * <pre>
  *   runtime/&lt;build&gt;-&lt;variant&gt;/   extracted release (+ install.properties)
  *   runtime/dl/                      archives while installing

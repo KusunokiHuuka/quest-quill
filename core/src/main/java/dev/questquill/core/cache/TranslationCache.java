@@ -33,8 +33,8 @@ import java.util.logging.Logger;
  *
  * <p>Each line is {@code {"k":key,"v":translation,"q":quality,"t":epochSeconds}}; a later line
  * for the same key wins, which is how a forced re-translation overwrites. Writes are batched on a
- * background thread. Several game instances may share one file: appends and compaction hold an
- * OS lock on a sibling {@code .lock} file, so lines never interleave.
+ * background thread. Two games started from one instance share the file: appends and compaction
+ * hold an OS lock on a sibling {@code .lock} file, so lines never interleave.
  *
  * <p>Reads ({@link #get}) are a map lookup and safe on the render thread.
  */

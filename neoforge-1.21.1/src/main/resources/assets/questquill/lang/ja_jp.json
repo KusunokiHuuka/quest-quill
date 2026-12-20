@@ -39,7 +39,7 @@
   "questquill.error.unsupported": "この環境 (%s) では内蔵の翻訳エンジンを利用できません。設定の「動作モード」を「外部サーバー」に変更し、別途サーバーを起動してください",
   "questquill.error.unsupported_language": "PLaMo 3 Translate は %s に対応していません。設定の「翻訳先の言語」から対応言語を選んでください",
   "questquill.consent.title": "翻訳エンジンをダウンロードしますか？",
-  "questquill.consent.body": "クエスト・ガイドの翻訳に必要なファイルをダウンロードします (合計 %1$s)。\n\n・PLaMo 3 Translate %2$s (Preferred Networks / %3$s)\n・llama.cpp %4$s (MIT License)\n\n保存先: %5$s\n(この PC の他の Minecraft インスタンスと共有)\n\n翻訳はすべてこの PC 内で処理され、文章が外部に送信されることはありません。\n「同意してダウンロード」を押すと、モデルのライセンス (%3$s) に同意したものとみなします。",
+  "questquill.consent.body": "クエスト・ガイドの翻訳に必要なファイルをダウンロードします (合計 %1$s)。\n\n・PLaMo 3 Translate %2$s (Preferred Networks / %3$s)\n・llama.cpp %4$s (MIT License)\n\n保存先: %5$s\n(このパックのフォルダの中。パックを消すといっしょに消えます)\n\n翻訳はすべてこの PC 内で処理され、文章が外部に送信されることはありません。\n「同意してダウンロード」を押すと、モデルのライセンス (%3$s) に同意したものとみなします。",
   "questquill.consent.accept": "同意してダウンロード",
   "questquill.consent.license": "ライセンスを読む",
   "questquill.configuration.title": "Quest Quill",
