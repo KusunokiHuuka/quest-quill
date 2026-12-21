@@ -467,6 +467,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
    glossary cache moved into core (`core/service`), so a port only adds the game side.
    Step 2 done: `forge-1.20.1` translates quests (G, Shift+G, Ctrl+G, overrides, lang-key text).
    Step 3 done: its own settings screen, GuideME 20.1 guides, Japanese/Chinese line wrap.
+   Step 4 done: checked in a real Forge install with a whole pack; released in 0.3.0.
 
 ## Port: Forge 1.20.1
 
@@ -531,7 +532,17 @@ Most large FTB packs are on Forge 1.20.1, which runs on Java 17. Test pack: Proj
   GuideME, and without both.
 - **Steps**: (1) prepare core (done); (2) module, startup, keys, config file, managed server,
   overlay, quest translation (done); (3) settings screen, GuideME, line wrap (done);
-  (4) whole-pack check in a real Forge install, release.
+  (4) whole-pack check in a real Forge install, release (done, 0.3.0).
+- **Real-install check**: the release jar plus the check scripts as a jar of their own
+  (`gradlew :forge-1.20.1:reobfDevtestJar`, `build/devtest/`; a `GAMELIBRARY`, not a mod, so it
+  only adds classes, and only with `-Dquestquill.devtest=true`), in a Forge installed by the
+  official installer (`--installClient` into a folder of its own) and started like a launcher
+  (offline). With Project Infinity's 371 mods copied in (Forge 47.4.29, English game,
+  `targetLanguage = "ja_jp"`, `QUESTQUILL_HOME` set so no files outside the folder are touched):
+  `wrap`, `config`, `p4`, `guide` on AE2's guide (start page, then `-Pdevtest.page`-style one more
+  page) PASS; `quests` PASS except one title that is itself an item name ("ME interfaces"): with all
+  mods loaded the glossary has it (~30,000 names), so with the game in English it is kept as
+  written, which is right. Translating item names (`ON`) gives the pack's Japanese names.
 
 ## In-game check (development)
 

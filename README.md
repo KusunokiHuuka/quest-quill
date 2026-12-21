@@ -9,7 +9,13 @@ FTB Quests のクエストと、GuideME のガイドブック（Applied Energist
 
 ## 使い方
 
-[Releases](https://github.com/KusunokiHuuka/quest-quill/releases) から jar ファイルをダウンロードし、`mods` フォルダに入れてください。
+[Releases](https://github.com/KusunokiHuuka/quest-quill/releases) から、お使いの環境に合う jar ファイルをダウンロードし、`mods` フォルダに入れてください。
+
+| Minecraft / Mod ローダー | jar ファイル |
+|---|---|
+| 1.21.1 / NeoForge | `questquill-neoforge-1.21.1-<版>.jar` |
+| 1.20.1 / Forge | `questquill-forge-1.20.1-<版>.jar` |
+
 クライアント専用の Mod です。マルチプレイでも自分のクライアントに入れるだけで使えます（サーバーへの導入は不要）。
 
 クエスト画面または GuideME のガイド画面で、以下のキーを押して操作します（キー割り当ては Minecraft の設定から変更できます）。
@@ -34,8 +40,11 @@ FTB Quests のクエストと、GuideME のガイドブック（Applied Energist
 
 ## 動作環境
 
-- **Minecraft / Mod ローダー**: Minecraft 1.21.1 / NeoForge 21.1 以上
-- **対象 Mod**: FTB Quests 2101.1 以上、GuideME 21.1 系（どちらか片方でも両方でも可、どちらも任意）
+- **Minecraft / Mod ローダー**: Minecraft 1.21.1 / NeoForge 21.1 以上、または Minecraft 1.20.1 / Forge 47.1 以上
+- **対象 Mod**（どちらか片方でも両方でも可、どちらも任意）:
+  - 1.21.1: FTB Quests 2101.1 以上、GuideME 21.1 系
+  - 1.20.1: FTB Quests 2001.4 以上、GuideME 20.1 系
+- **1.20.1 のクエストについて**: クエストの文章を言語ファイルに置くパック（Project Infinity など）では、パックの訳がある行はそのまま表示し、ない行だけを機械翻訳します。FTB Quests 2001 系は原文の言語を記録しないため、原文は英語として扱います
 - **自動ダウンロード対応 OS**: Windows（x64 / ARM64）、Linux（x64 / ARM64）、macOS（Apple Silicon）
 - **モデルと容量目安**: `0.8B`（約 0.6 GB）/ `2B`（約 1.8 GB・既定）/ `8B`（約 5.3 GB）から選択。既定の `2B` で VRAM 約 1.9 GB を使用します
 - **GPU**: Vulkan / CUDA（NVIDIA）/ Metal に対応。GPU なし（CPU のみ）でも動作しますが、翻訳に時間がかかります
@@ -44,9 +53,9 @@ FTB Quests のクエストと、GuideME のガイドブック（Applied Energist
 ## 設定とデータの保存先
 
 - **設定変更**: ゲーム内の **Mods → Quest Quill → Config**、または `config/questquill-client.toml` から変更できます。
-- **上書き訳**: `config/questquill/overrides/<言語コード>.snbt`（例: `ja_jp.snbt`）に FTB Quests の言語ファイルと同じ書式で記述すると、公式訳・機械翻訳より優先して表示されます。
+- **上書き訳**: `config/questquill/overrides/<言語コード>.snbt`（例: `ja_jp.snbt`）に FTB Quests の言語ファイルと同じ書式で記述すると、公式訳・機械翻訳より優先して表示されます。1.20.1 では、クエストの ID を `config/ftbquests/quests/chapters/*.snbt` で確認してください（書き方はフォルダ内の README に記載）。
 - **訳文・モデル・エンジンの保存先**: 各インスタンスフォルダ内の `questquill/`（例: `Instances\パック名\questquill\`）です。Mod パックを削除すればすべて消え、PC のほかの場所にはファイルが残りません（モデルはパックごとにダウンロードします）。
-  - v0.1.1 までは共通フォルダ（Windows では `%LOCALAPPDATA%\questquill`）に保存していました。v0.2.0 以降を初めて起動したインスタンスにモデルとエンジンを移行し、旧フォルダと旧キャッシュは自動で削除します。
+  - NeoForge 版の v0.1.1 までは共通フォルダ（Windows では `%LOCALAPPDATA%\questquill`）に保存していました。v0.2.0 以降を初めて起動したインスタンスにモデルとエンジンを移行し、旧フォルダと旧キャッシュは自動で削除します。
 - **翻訳キャッシュの削除**: 設定画面のトップにある「翻訳キャッシュ」の **すべて削除** ボタンから、そのパックの訳文だけを削除できます（モデルは残ります）。
 
 ## ビルド
@@ -58,11 +67,11 @@ JDK 21 と JDK 17（Forge 1.20.1 版のビルド用）が必要です。
 ./gradlew build    # Linux / macOS
 ```
 
-ビルドされた jar ファイルは `neoforge-1.21.1/build/libs/`（NeoForge 1.21.1 版）と `forge-1.20.1/build/libs/`（Forge 1.20.1 版、未公開）に出力されます。
+ビルドされた jar ファイルは `neoforge-1.21.1/build/libs/`（NeoForge 1.21.1 版）と `forge-1.20.1/build/libs/`（Forge 1.20.1 版）に出力されます。
 
 ## 開発状況
 
-開発中です（Phase 0〜5 完了）。設計の詳細は [docs/DESIGN.md](docs/DESIGN.md)、ベンチマーク結果は [docs/PHASE0.md](docs/PHASE0.md) にまとめています。
+開発中です（Phase 0〜6 完了）。設計の詳細は [docs/DESIGN.md](docs/DESIGN.md)、ベンチマーク結果は [docs/PHASE0.md](docs/PHASE0.md) にまとめています。
 
 | フェーズ | 内容 | 状態 |
 |---|---|---|
@@ -72,7 +81,7 @@ JDK 21 と JDK 17（Forge 1.20.1 版のビルド用）が必要です。
 | 3 | 翻訳エンジンの自動ダウンロードと起動 | 完了 |
 | 4 | アイテム名の用語集、章ごとの翻訳、訳し直し、上書き訳、全言語対応 | 完了 |
 | 5 | GuideME のガイドブックの翻訳 | 完了 |
-| 6 | ほかのバージョンへの移植（まず Forge 1.20.1） | 作業中 |
+| 6 | Forge 1.20.1 への移植 | 完了 |
 
 ## ライセンス
 

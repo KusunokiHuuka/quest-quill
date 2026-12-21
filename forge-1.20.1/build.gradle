@@ -120,6 +120,26 @@ processResources {
     }
 }
 
+// The in-game check scripts as a jar of their own, for a real Forge install (never released):
+// gradlew :forge-1.20.1:reobfDevtestJar -> build/devtest/. A game library, not a mod: it adds
+// classes only, and the mod finds DevTest by name when -Dquestquill.devtest=true.
+def devtestJar = tasks.register('devtestJar', Jar) {
+    archiveClassifier = 'devtest-named'
+    destinationDirectory = layout.buildDirectory.dir('devtest')
+    from sourceSets.devtest.output.classesDirs
+    manifest {
+        attributes('FMLModType': 'GAMELIBRARY')
+    }
+}
+// as obfuscation.reobfuscate does for the mod jar, without publishing it
+tasks.register('reobfDevtestJar', net.neoforged.moddevgradle.legacyforge.tasks.RemapJar) {
+    input = devtestJar.flatMap { it.archiveFile }
+    libraries.from(sourceSets.devtest.compileClasspath)
+    archiveClassifier = 'devtest'
+    destinationDirectory = layout.buildDirectory.dir('devtest')
+    obfuscation.configureNamedToSrgOperation(remapOperation)
+}
+
 jar {
     // Ship core's classes in the mod jar (Gson comes from Minecraft).
     from(coreMain.output)
