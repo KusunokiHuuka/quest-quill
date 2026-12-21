@@ -58,7 +58,7 @@ JDK 21 と JDK 17（Forge 1.20.1 版のビルド用）が必要です。
 ./gradlew build    # Linux / macOS
 ```
 
-ビルドされた jar ファイルは `neoforge-1.21.1/build/libs/`（NeoForge 1.21.1 版）と `forge-1.20.1/build/libs/`（Forge 1.20.1 版、開発中）に出力されます。
+ビルドされた jar ファイルは `neoforge-1.21.1/build/libs/`（NeoForge 1.21.1 版）と `forge-1.20.1/build/libs/`（Forge 1.20.1 版、未公開）に出力されます。
 
 ## 開発状況
 

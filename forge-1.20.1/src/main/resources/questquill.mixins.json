@@ -6,11 +6,16 @@
   "refmap": "questquill.refmap.json",
   "compatibilityLevel": "JAVA_17",
   "client": [
+    "client.LineBreakFinderMixin",
+    "client.StringSplitterAccessor",
     "ftbquests.BaseScreenAccessor",
     "ftbquests.ChapterButtonMixin",
     "ftbquests.QuestMixin",
     "ftbquests.QuestObjectBaseMixin",
-    "ftbquests.QuestScreenAccessor"
+    "ftbquests.QuestScreenAccessor",
+    "guideme.MutableGuideAccessor",
+    "guideme.MutableGuideMixin",
+    "guideme.ParsedGuidePageAccessor"
   ],
   "injectors": {
     "defaultRequire": 1

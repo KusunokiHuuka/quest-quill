@@ -8,6 +8,7 @@ import dev.ftb.mods.ftbquests.quest.QuestObjectBase;
 import dev.ftb.mods.ftbquests.quest.reward.Reward;
 import dev.ftb.mods.ftbquests.quest.task.Task;
 import dev.questquill.core.service.Langs;
+import dev.questquill.forge.TranslateConfig;
 import dev.questquill.forge.client.Events;
 import dev.questquill.forge.client.DownloadConsentScreen;
 import dev.questquill.forge.client.QuestTextHook;
@@ -49,8 +50,11 @@ import java.util.Locale;
  * <p>Properties: {@code questquill.devtest.quests} (comma-separated hex ids, default: the
  * first quests with a description), {@code questquill.devtest.count} (default 3),
  * {@code questquill.devtest.label} (report/screenshot prefix),
- * {@code questquill.devtest.script}: {@code quests} (default, the G walk above) or {@code p4}
- * (override file, Ctrl+G, Shift+G on a small chapter, Shift+G again, Shift+G cancel on a big one).
+ * {@code questquill.devtest.script}: {@code quests} (default, the G walk above), {@code p4}
+ * (override file, Ctrl+G, Shift+G on a small chapter, Shift+G again, Shift+G cancel on a big one),
+ * {@code config} (the settings screen, from the title screen; run it with its own
+ * {@code devtest.home}: it deletes the saved translations), {@code wrap} (Japanese line breaks)
+ * or {@code guide} (a GuideME guide, see {@link GuideScript}).
  */
 public final class DevTest {
     private static final Logger LOG = LogUtils.getLogger();
@@ -68,6 +72,8 @@ public final class DevTest {
     int wait;
     int waited;
     private boolean worldStarted;
+    /** A batch group "running" while the settings are saved: applying them stops it. */
+    private static final Object PROBE = new Object();
 
     private final TranslateUi ui;
 
@@ -84,6 +90,23 @@ public final class DevTest {
 
     private void tick() {
         Minecraft mc = Minecraft.getInstance();
+        if (script.equals("config")) {
+            if (wait > 0) {
+                wait--;
+                return;
+            }
+            if ((mc.screen instanceof TitleScreen && mc.getOverlay() == null) || step > 0) {
+                runConfig(mc);
+            }
+            return;
+        }
+        if (script.equals("wrap")) {
+            if (mc.screen instanceof TitleScreen && step == 0) {
+                step = 1;
+                runWrap(mc);
+            }
+            return;
+        }
         if (!worldStarted) {
             if (mc.screen instanceof TitleScreen) {
                 worldStarted = true;
@@ -96,6 +119,12 @@ public final class DevTest {
             return;
         }
         try {
+            if (script.equals("guide")) {
+                if (mc.player != null) {
+                    GuideScript.run(this, mc);
+                }
+                return;
+            }
             run(mc);
         } catch (RuntimeException e) {
             LOG.error("[devtest] failed", e);
@@ -294,6 +323,211 @@ public final class DevTest {
             }
             default -> throw new IllegalStateException();
         }
+    }
+
+    // ---- config screen script: the settings screen, its sections and the language list ----
+
+    private void runConfig(Minecraft mc) {
+        switch (step) {
+            case 0 -> {
+                var mod = net.minecraftforge.fml.ModList.get().getModContainerById("questquill").orElseThrow();
+                mc.setScreen(mod.getCustomExtension(net.minecraftforge.client.ConfigScreenHandler.ConfigScreenFactory.class)
+                        .orElseThrow().screenFunction().apply(mc, mc.screen));
+                report.add("game language: " + mc.options.languageCode + ", model: " + TranslateConfig.MODEL.get());
+                step = 1;
+                wait = 10;
+            }
+            case 1 -> {
+                shot(mc, label + "-config-0-top");
+                check("translation section", press(mc, "翻訳..."));
+                step = 2;
+                wait = 10;
+            }
+            case 2 -> {
+                shot(mc, label + "-config-1-translation");
+                check("language button", press(mc, "自動:"));
+                step = 3;
+                wait = 10;
+            }
+            case 3 -> {
+                shot(mc, label + "-config-2-languages");
+                report.add("language screen: " + mc.screen.getClass().getSimpleName());
+                check("language list", mc.screen.getClass().getSimpleName().equals("LanguagePickScreen"));
+                mc.screen.onClose();
+                step = 4;
+                wait = 10;
+            }
+            case 4 -> {
+                mc.screen.onClose(); // back to the first screen
+                step = 5;
+                wait = 10;
+            }
+            case 5 -> {
+                check("engine section", press(mc, "翻訳エンジン..."));
+                step = 6;
+                wait = 10;
+            }
+            case 6 -> {
+                shot(mc, label + "-config-3-engine");
+                check("model size cycles", press(mc, "2B"));
+                shot(mc, label + "-config-4-model-8b");
+                check("not saved while the section is open", "2b".equals(TranslateConfig.MODEL.get()));
+                // a number out of range is not kept, one in range is
+                var idle = findBox(mc.screen, "5");
+                check("idle minutes box", idle != null);
+                if (idle != null) {
+                    idle.setValue("0");
+                    idle.setValue("7");
+                }
+                ui.startBatch(PROBE);
+                mc.screen.onClose(); // saves
+                check("model saved as 8b", "8b".equals(TranslateConfig.MODEL.get()));
+                check("idle minutes saved as 7", TranslateConfig.IDLE_MINUTES.get() == 7);
+                check("new settings applied at once", !ui.batchRunning(PROBE));
+                step = 7;
+                wait = 5;
+            }
+            case 7 -> {
+                check("engine section again", press(mc, "翻訳エンジン..."));
+                step = 8;
+                wait = 10;
+            }
+            case 8 -> {
+                press(mc, "8B"); // the list wraps: 8b -> 0.8b -> 2b
+                press(mc, "0.8B");
+                var idle = findBox(mc.screen, "7");
+                if (idle != null) {
+                    idle.setValue("x"); // not a number: not kept
+                }
+                mc.screen.onClose();
+                step = 9;
+                wait = 5;
+            }
+            case 9 -> {
+                check("model back to 2b", "2b".equals(TranslateConfig.MODEL.get()));
+                check("a bad number is not saved", TranslateConfig.IDLE_MINUTES.get() == 7);
+                TranslateConfig.IDLE_MINUTES.set(5);
+                TranslateConfig.SPEC.save();
+                shot(mc, label + "-config-5-top-again");
+                check("delete-translations button", press(mc, "すべて削除"));
+                step = 10;
+                wait = 10;
+            }
+            case 10 -> {
+                shot(mc, label + "-config-6-confirm");
+                check("confirm screen", mc.screen instanceof net.minecraft.client.gui.screens.ConfirmScreen);
+                check("delete confirmed", press(mc, "削除"));
+                step = 11;
+                waited = 0;
+                wait = 10;
+            }
+            case 11 -> {
+                var done = findButton(mc.screen, "削除しました");
+                if (done == null && waited++ < 200) {
+                    return; // still deleting
+                }
+                shot(mc, label + "-config-7-deleted");
+                report.add("button after delete: " + (done == null ? null : done.getMessage().getString()));
+                check("delete reports how many", done != null);
+                Path cache = Path.of(System.getenv("QUESTQUILL_HOME"), "cache", "translations.jsonl");
+                try {
+                    check("cache file empty", !Files.exists(cache) || Files.size(cache) == 0);
+                } catch (IOException e) {
+                    check("cache file readable", false);
+                }
+                mc.screen.onClose();
+                step = 12;
+                wait = 5;
+            }
+            default -> finish(mc);
+        }
+    }
+
+    /** Presses the first button on the screen whose text contains {@code text}. */
+    private static boolean press(Minecraft mc, String text) {
+        var b = findButton(mc.screen, text);
+        if (b == null) {
+            LOG.warn("[devtest] no button with {}", text);
+            return false;
+        }
+        b.onPress();
+        return true;
+    }
+
+    private static net.minecraft.client.gui.components.AbstractButton findButton(
+            net.minecraft.client.gui.components.events.ContainerEventHandler parent, String text) {
+        for (var child : parent.children()) {
+            if (child instanceof net.minecraft.client.gui.components.AbstractButton b && b.getMessage().getString().contains(text)) {
+                return b;
+            }
+            if (child instanceof net.minecraft.client.gui.components.events.ContainerEventHandler c) {
+                var found = findButton(c, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    /** The first text box on the screen holding {@code value}. */
+    private static net.minecraft.client.gui.components.EditBox findBox(
+            net.minecraft.client.gui.components.events.ContainerEventHandler parent, String value) {
+        for (var child : parent.children()) {
+            if (child instanceof net.minecraft.client.gui.components.EditBox b && b.getValue().equals(value)) {
+                return b;
+            }
+            if (child instanceof net.minecraft.client.gui.components.events.ContainerEventHandler c) {
+                var found = findBox(c, value);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    // ---- wrap script: Japanese text with English names through the game's own Font.split ----
+
+    private void runWrap(Minecraft mc) {
+        String text = "鉄の原石を精錬すると Iron Ingot が手に入ります。かまどの隣に Creosote Coated Charcoal Block を置いて、"
+                + "「Modern Industrialization」の機械に燃料を入れてください。";
+        boolean nameKept = true;
+        boolean kinsoku = true;
+        for (int width = 60; width <= 300; width += 7) {
+            List<String> lines = new java.util.ArrayList<>();
+            for (net.minecraft.network.chat.FormattedText line : mc.font.getSplitter()
+                    .splitLines(net.minecraft.network.chat.Component.literal(text), width, net.minecraft.network.chat.Style.EMPTY)) {
+                lines.add(line.getString());
+            }
+            if (width % 49 == 4) {
+                report.add(width + ": " + lines);
+            }
+            // a name split only when it is wider than the line
+            boolean longFits = width >= mc.font.width("「Modern Industrialization」の");
+            boolean shortFits = width >= mc.font.width("Iron Ingot が");
+            for (String l : lines) {
+                boolean kept = !(shortFits && (l.endsWith("Iron") || l.startsWith("Ingot")))
+                        && !(longFits && (l.endsWith("Modern") || l.startsWith("Industrialization")));
+                // narrower than "Industrialization」" there is nowhere else to break
+                boolean rule = width < mc.font.width("Industrialization」") || !(l.startsWith("。") || l.startsWith("、") || l.startsWith("」") || l.endsWith("「"));
+                if (!kept || !rule) {
+                    report.add("  bad @" + width + ": [" + l + "] in " + lines);
+                }
+                nameKept &= kept;
+                kinsoku &= rule;
+            }
+        }
+        check("names stay on one line", nameKept);
+        check("no 。、」 at a line start, no 「 at a line end", kinsoku);
+        String english = "Place a Furnace next to your base and feed it coal or charcoal. Smelting raw iron gives you an Iron Ingot.";
+        List<String> en = new java.util.ArrayList<>();
+        mc.font.getSplitter().splitLines(net.minecraft.network.chat.Component.literal(english), 120,
+                net.minecraft.network.chat.Style.EMPTY).forEach(l -> en.add(l.getString()));
+        report.add("english @120: " + en);
+        check("english breaks at spaces only", en.stream().allMatch(l -> !l.startsWith(" ")
+                && english.contains(l)) && String.join(" ", en).equals(english));
+        finish(mc);
     }
 
     /** True while translations are still running (and the timeout is not reached). */

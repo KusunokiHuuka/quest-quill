@@ -466,6 +466,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
    Step 1 done: core compiled for Java 17; `TranslatorService`, `Overrides`, `Langs` and the
    glossary cache moved into core (`core/service`), so a port only adds the game side.
    Step 2 done: `forge-1.20.1` translates quests (G, Shift+G, Ctrl+G, overrides, lang-key text).
+   Step 3 done: its own settings screen, GuideME 20.1 guides, Japanese/Chinese line wrap.
 
 ## Port: Forge 1.20.1
 
@@ -502,20 +503,34 @@ Most large FTB packs are on Forge 1.20.1, which runs on Java 17. Test pack: Proj
   through the resource manager, as `GlossaryLoader` does, off the main thread (`QuestLang`); the
   keys wait for them once (`questquill.msg.loading_lang`).
 - **Overrides**: keyed like 1.21.1 (`quest.<id>.quest_desc`, ...), so a file works on both.
-- **Settings screen**: Forge 1.20.1 has no generic config screen; the port has its own, with the
-  same sections, buttons, language list and "delete all".
+- **Settings screen**: Forge 1.20.1 has no generic config screen; the port has its own
+  (`QuillConfigScreen`, opened from the mod list): a first screen with a button per section of the
+  file and "delete all", and a screen per section with the same choices as on 1.21.1 (language
+  list, model size, GPU layers, enum names from the lang file), on/off buttons, and text boxes for
+  numbers (red and not kept while out of range) and addresses. Like the game's options, a section
+  keeps its changes when it closes: the file is saved and the mod applies them itself, since
+  Forge does not reload a file the game wrote.
 - **GuideME 20.1**: the same internal classes (`MutableGuide`, `ParsedGuidePage`,
-  `PageCompiler`), so the guide support and the line wrap mixin carry over.
+  `PageCompiler`), so the guide support carries over; only `FrontmatterNavigation` differs (an
+  item NBT tag where 21.1 has components and a depth). Data-driven guides (`guideme_guides`) work,
+  so the devtest guide is the same.
+- **Line wrap**: the same `LineBreakFinder` mixin. It targets Minecraft, so it is the one mixin
+  that needs the refmap; the annotation processor warns that it cannot find the synthetic
+  `this$0`, but maps it anyway (the release jar names it `f_92460_`).
 - **Not in this port**: Patchouli; NeoForge 1.20.1 (should run the Forge jar, not checked).
-- **In-game check**: `gradlew :forge-1.20.1:runDevtest`, same properties as 1.21.1 (scripts
-  `quests` and `p4` so far). 1.20.1 shows an accessibility screen on first launch: put
-  `onboardAccessibility:false` in the run's `options.txt`. Checked with Project Infinity's quests
+- **In-game check**: `gradlew :forge-1.20.1:runDevtest`, same properties and scripts as 1.21.1.
+  1.20.1 shows an accessibility screen on first launch: put
+  `onboardAccessibility:false` in the run's `options.txt`. `config` expects a Japanese game and
+  deletes the saved translations: run it in its own folder and home
+  (`-Pdevtest.dir=run/devtest-ui -Pdevtest.home=run/devtest-ui-home`). `quests` expects quests
+  not translated yet: after `p4` (which writes an override) its first quest fails. Checked with Project Infinity's quests
   (`config/ftbquests/quests`, its `kubejs/assets/ftbquestlocalizer/lang` as a resource pack,
   `targetLanguage = "ja_jp"`, English game) and BMC4's leftover plain-text quests
   (`-Pdevtest.dir=run/devtest-bmc`): G, second G, override, Ctrl+G, Shift+G, Shift+G stop all PASS;
-  without FTB Quests the game starts.
+  `config`, `wrap` and `guide` PASS as on 1.21.1; the game starts without FTB Quests, without
+  GuideME, and without both.
 - **Steps**: (1) prepare core (done); (2) module, startup, keys, config file, managed server,
-  overlay, quest translation (done); (3) settings screen, GuideME, line wrap;
+  overlay, quest translation (done); (3) settings screen, GuideME, line wrap (done);
   (4) whole-pack check in a real Forge install, release.
 
 ## In-game check (development)
