@@ -20,6 +20,10 @@ repositories {
         url = 'https://maven.architectury.dev'
         content { includeGroup 'dev.architectury' }
     }
+    maven {
+        url = 'https://maven.neoforged.net/releases'
+        content { includeGroup 'org.appliedenergistics' }
+    }
 }
 
 def coreMain = project(':core').sourceSets.main
@@ -83,15 +87,19 @@ dependencies {
     modCompileOnly("dev.ftb.mods:ftb-quests-forge:${forge_ftbquests_version}") { transitive = false }
     modCompileOnly("dev.ftb.mods:ftb-library-forge:${forge_ftblibrary_version}") { transitive = false }
     modCompileOnly("dev.architectury:architectury-forge:${forge_architectury_version}") { transitive = false }
+    modCompileOnly("org.appliedenergistics:guideme:${forge_guideme_version}") { transitive = false }
 
-    // Only for running in dev. -Pdevtest.without=ftbquests leaves FTB Quests out (it is optional:
-    // the mod must start without it).
+    // Only for running in dev. -Pdevtest.without=ftbquests,guideme leaves a book mod out
+    // (both are optional: the mod must start without them).
     def without = (findProperty('devtest.without') ?: '').split(',')*.trim()
     if (!without.contains('ftbquests')) {
         modRuntimeOnly("dev.ftb.mods:ftb-quests-forge:${forge_ftbquests_version}") { transitive = false }
         modRuntimeOnly("dev.ftb.mods:ftb-library-forge:${forge_ftblibrary_version}") { transitive = false }
         modRuntimeOnly("dev.ftb.mods:ftb-teams-forge:${forge_ftbteams_version}") { transitive = false }
         modRuntimeOnly("dev.architectury:architectury-forge:${forge_architectury_version}") { transitive = false }
+    }
+    if (!without.contains('guideme')) {
+        modRuntimeOnly("org.appliedenergistics:guideme:${forge_guideme_version}") { transitive = false }
     }
 }
 

@@ -33,3 +33,10 @@ mandatory = false
 versionRange = "[2001.4.0,)"
 ordering = "AFTER"
 side = "CLIENT"
+
+[[dependencies.questquill]]
+modId = "guideme"
+mandatory = false
+versionRange = "*"
+ordering = "AFTER"
+side = "CLIENT"
