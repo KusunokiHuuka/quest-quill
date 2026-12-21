@@ -223,10 +223,11 @@ public final class TranslateController {
         }
         boolean missing = TranslateUi.anyMissing(jobs(fields), qt.lineTranslator());
         DisplayState current = QuestTextHook.state(questId);
-        if (current == DisplayState.DEFAULT && fields.stream().allMatch(f -> f.official)
+        if (current == DisplayState.DEFAULT && fields.stream().allMatch(f -> f.official && !f.override)
                 && langs.targetLocale().equals(Minecraft.getInstance().options.languageCode)) {
             // FTB already shows the pack's own translation (the game runs in the target language),
-            // whatever autoShowCached says: the first press must show the original
+            // whatever autoShowCached says: the first press must show the original.
+            // Not so for the player's overrides: FTB does not show them, the first press must
             current = DisplayState.TRANSLATED;
         }
         DisplayState.KeyAction action = current.onKey(TranslateConfig.AUTO_SHOW_CACHED.get(), missing);
@@ -329,9 +330,12 @@ public final class TranslateController {
         return langs;
     }
 
-    /** One translatable field. {@code official}: a human translation exists, never machine translated. */
+    /**
+     * One translatable field. {@code official}: a human translation exists, never machine translated;
+     * {@code override}: it is the player's own (shown by this mod only, not by FTB Quests).
+     */
     private record Field(QuestObjectBase object, List<String> lines, boolean list, boolean official,
-                         @Nullable String context) {
+                         boolean override, @Nullable String context) {
     }
 
     private static List<Field> collect(Quest quest, Langs langs) {
@@ -372,7 +376,8 @@ public final class TranslateController {
         String k = QuestTextHook.key(object, key);
         Optional<String> src = QuestTextHook.sourceString(tables, langs, k);
         if (src.isPresent() && !src.get().isBlank()) {
-            out.add(new Field(object, List.of(src.get()), false, QuestTextHook.hasOfficial(tables, langs, k), context));
+            out.add(new Field(object, List.of(src.get()), false, QuestTextHook.hasOfficial(tables, langs, k),
+                    QuestTextHook.hasOverride(langs, k), context));
         }
     }
 
@@ -381,7 +386,8 @@ public final class TranslateController {
         String k = QuestTextHook.key(object, key);
         QuestTextHook.sourceList(tables, langs, k)
                 .filter(l -> l.stream().anyMatch(s -> !s.isBlank()))
-                .ifPresent(l -> out.add(new Field(object, l, true, QuestTextHook.hasOfficial(tables, langs, k), context)));
+                .ifPresent(l -> out.add(new Field(object, l, true, QuestTextHook.hasOfficial(tables, langs, k),
+                        QuestTextHook.hasOverride(langs, k), context)));
     }
 
     @Nullable

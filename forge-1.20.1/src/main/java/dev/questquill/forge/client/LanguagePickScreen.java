@@ -49,7 +49,8 @@ final class LanguagePickScreen extends Screen {
 
     @Override
     public boolean keyPressed(int key, int scan, int mods) {
-        if (CommonInputs.selected(key) && list.getSelected() != null) {
+        // Enter picks the selected language, unless a button (Cancel) has the focus
+        if (CommonInputs.selected(key) && (getFocused() == null || getFocused() == list) && list.getSelected() != null) {
             done();
             return true;
         }

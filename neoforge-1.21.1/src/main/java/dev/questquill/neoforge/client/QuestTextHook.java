@@ -196,12 +196,17 @@ public final class QuestTextHook {
      * or the pack's own text. Those are shown as they are and never machine translated.
      */
     public static boolean hasOfficial(Map<String, TranslationTable> tables, Langs langs, String key) {
-        Overrides o = overrides();
-        if (o != null && o.contains(langs.targetLocale(), key)) {
+        if (hasOverride(langs, key)) {
             return true;
         }
         TranslationTable t = tables.get(langs.targetLocale());
         return t != null && t.contains(key);
+    }
+
+    /** True when the player's override has this field. */
+    public static boolean hasOverride(Langs langs, String key) {
+        Overrides o = overrides();
+        return o != null && o.contains(langs.targetLocale(), key);
     }
 
     @Nullable

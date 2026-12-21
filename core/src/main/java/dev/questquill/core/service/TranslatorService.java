@@ -29,9 +29,14 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
 
@@ -58,6 +63,21 @@ public final class TranslatorService {
         t.setPriority(Thread.MIN_PRIORITY);
         return t;
     });
+    /** Old servers' stops handed to {@link #io} and not run yet: {@link #close} runs what is left. */
+    private final Set<Runnable> pendingStops = ConcurrentHashMap.newKeySet();
+    private final Executor stopper = task -> {
+        pendingStops.add(task);
+        try {
+            io.execute(() -> {
+                if (pendingStops.remove(task)) {
+                    task.run();
+                }
+            });
+        } catch (RejectedExecutionException e) {
+            pendingStops.remove(task);
+            throw e;
+        }
+    };
 
     private final GlossaryCache glossaries;
     private final ServiceSettings config;
@@ -116,10 +136,13 @@ public final class TranslatorService {
         return b != null && b.backend instanceof ManagedServerBackend m ? m : null;
     }
 
-    /** Starts loading the cache (once). The future completes on the io thread. */
+    /**
+     * Starts loading the cache (once). The future completes on the io thread. After a failure
+     * (a file locked for a moment) the next call tries again.
+     */
     public synchronized CompletableFuture<TranslationCache> load() {
         if (loading == null) {
-            loading = CompletableFuture.supplyAsync(() -> {
+            CompletableFuture<TranslationCache> f = CompletableFuture.supplyAsync(() -> {
                 long t0 = System.nanoTime();
                 try {
                     TranslationCache c = TranslationCache.open(cacheFile);
@@ -131,6 +154,17 @@ public final class TranslatorService {
                     throw new UncheckedIOException("cannot open translation cache " + cacheFile, e);
                 }
             }, io);
+            loading = f;
+            f.whenComplete((c, err) -> {
+                if (err != null) {
+                    synchronized (this) {
+                        if (loading == f) {
+                            loading = null;
+                        }
+                    }
+                }
+            });
+            return f;
         }
         return loading;
     }
@@ -168,7 +202,7 @@ public final class TranslatorService {
         ServiceSettings.Engine engine = config.engine();
         boolean keepNames = config.keepItemNames(langs);
         boolean modNames = config.translateModNames();
-        TranslatorSettings settings = new TranslatorSettings(ModelCatalog.modelId(engine.model()), langs.sourceLang(),
+        TranslatorSettings settings = new TranslatorSettings(cacheModel(engine), langs.sourceLang(),
                 langs.targetLang(), config.form(), TagSyntax.ANGLE, GLOSSARY_LIMIT, keepNames, modNames);
         GlossaryCache.Spec spec = glossarySpec(langs, keepNames, modNames);
         String backendKey = backendKey(engine, langs.targetLang());
@@ -189,9 +223,14 @@ public final class TranslatorService {
             } else {
                 if (b != null) {
                     b.scheduler.close();
-                    // stopping a server waits for the process: never on the render thread
+                    // stopping a server waits for the process: never on the render thread. The
+                    // managed one marks itself as stopping right away, so the new server waits
                     TranslationBackend old = b.backend;
-                    io.execute(() -> closeBackend(old));
+                    if (old instanceof ManagedServerBackend managed) {
+                        managed.closeAsync(stopper);
+                    } else {
+                        io.execute(() -> closeBackend(old));
+                    }
                 }
                 scheduler = new TranslationScheduler(engine.maxConcurrent());
                 backend = createBackend(engine, langs.targetLang());
@@ -224,6 +263,19 @@ public final class TranslatorService {
         boolean keepModNames = !translateModNames;
         return keepNames ? GlossaryCache.Spec.identity(langs.sourceLocale(), keepModNames)
                 : new GlossaryCache.Spec(langs.sourceLocale(), langs.targetLocale(), false, keepModNames);
+    }
+
+    /**
+     * The model part of the cache key: the managed size, or for an own server the model asked for
+     * (llama-server's own API names none). An own server's translations never pass for the
+     * managed model's, and the other way round.
+     */
+    static String cacheModel(ServiceSettings.Engine e) {
+        if (e.managed()) {
+            return ModelCatalog.modelId(e.model());
+        }
+        String m = e.api() == ServiceSettings.Api.OPENAI ? e.serverModel().strip() : "";
+        return m.isEmpty() ? "external" : "external:" + m;
     }
 
     /** Changes when the backend has to be recreated (for the managed server: restarted). */
@@ -297,6 +349,12 @@ public final class TranslatorService {
             }
         }
         io.shutdownNow();
+        // a server whose stop was still queued would be left running
+        for (Runnable stop : List.copyOf(pendingStops)) {
+            if (pendingStops.remove(stop)) {
+                stop.run();
+            }
+        }
     }
 
     private static void closeBackend(TranslationBackend backend) {

@@ -60,8 +60,11 @@ public final class Overrides {
     }
 
     private final Path dir;
-    private volatile Map<String, List<String>> entries = Map.of();
-    private volatile String locale;
+    /** The entries with the locale they are for, published together. */
+    private record Loaded(@Nullable String locale, Map<String, List<String>> entries) {
+    }
+
+    private volatile Loaded loaded = new Loaded(null, Map.of());
     private FileTime mtime;
     private String error;
 
@@ -75,7 +78,7 @@ public final class Overrides {
 
     /** Entries loaded for the current locale. */
     public int size() {
-        return entries.size();
+        return loaded.entries().size();
     }
 
     @Nullable
@@ -93,15 +96,15 @@ public final class Overrides {
         } catch (IOException e) {
             t = null; // no file (or unreadable): no overrides
         }
-        if (locale.equals(this.locale) && Objects.equals(t, mtime)) {
+        Loaded before = loaded;
+        if (locale.equals(before.locale()) && Objects.equals(t, mtime)) {
             return Change.UNCHANGED;
         }
-        boolean had = !entries.isEmpty();
-        this.locale = locale;
+        boolean had = !before.entries().isEmpty();
         this.mtime = t;
         this.error = null;
         if (t == null) {
-            entries = Map.of();
+            loaded = new Loaded(locale, Map.of());
             return had ? Change.REMOVED : Change.UNCHANGED;
         }
         try {
@@ -109,13 +112,14 @@ public final class Overrides {
             if (text.startsWith("\uFEFF")) {
                 text = text.substring(1);
             }
-            entries = Map.copyOf(SnbtLangReader.read(text));
+            Map<String, List<String>> entries = Map.copyOf(SnbtLangReader.read(text));
+            loaded = new Loaded(locale, entries);
             LOG.info("Quest translation overrides: " + entries.size() + " entries from " + f);
             return Change.LOADED;
         } catch (IOException | RuntimeException e) {
             LOG.log(Level.WARNING, "Could not read " + f, e);
             error = e.getMessage() != null ? e.getMessage() : e.toString();
-            entries = Map.of();
+            loaded = new Loaded(locale, Map.of());
             return Change.FAILED;
         }
     }
@@ -136,8 +140,8 @@ public final class Overrides {
 
     @Nullable
     private List<String> get(String locale, String key) {
-        Map<String, List<String>> e = entries;
-        return e.isEmpty() || !locale.equals(this.locale) ? null : e.get(key);
+        Loaded l = loaded;
+        return l.entries().isEmpty() || !locale.equals(l.locale()) ? null : l.entries().get(key);
     }
 
     private void ensureReadme() {

@@ -36,6 +36,7 @@
   "questquill.error.failed": "Translation failed: %s",
   "questquill.error.cache": "Cannot open the translation cache: %s",
   "questquill.error.engine": "Translation engine error: %s",
+  "questquill.error.lang": "Cannot read the quest text from the language files: %s",
   "questquill.error.overrides": "Cannot read %s: %s",
   "questquill.error.unsupported": "No built-in translation engine is available for this platform (%s). Set \"Mode\" to \"External server\" in the config and run your own server.",
   "questquill.error.unsupported_language": "PLaMo 3 Translate does not support %s. Pick a language under \"Target language\" in the config.",

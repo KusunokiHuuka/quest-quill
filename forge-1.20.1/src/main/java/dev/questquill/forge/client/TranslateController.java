@@ -35,6 +35,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 
 /**
  * FTB Quests glue: the translate keys in the quest book and refreshing it when translations
@@ -198,10 +199,11 @@ public final class TranslateController {
         }
         boolean missing = TranslateUi.anyMissing(jobs(fields), qt.lineTranslator());
         DisplayState current = QuestTextHook.state(questId);
-        if (current == DisplayState.DEFAULT && fields.stream().allMatch(f -> f.official)
+        if (current == DisplayState.DEFAULT && fields.stream().allMatch(f -> f.official && !f.override)
                 && langs.targetLocale().equals(Minecraft.getInstance().options.languageCode)) {
             // FTB already shows the pack's own translation (the game runs in the target language),
-            // whatever autoShowCached says: the first press must show the original
+            // whatever autoShowCached says: the first press must show the original.
+            // Not so for the player's overrides: FTB does not show them, the first press must
             current = DisplayState.TRANSLATED;
         }
         DisplayState.KeyAction action = current.onKey(TranslateConfig.AUTO_SHOW_CACHED.get(), missing);
@@ -305,15 +307,24 @@ public final class TranslateController {
         CompletableFuture<Void> tables = QuestLang.ready(langs.sourceLocale(), langs.targetLocale());
         if (!tables.isDone()) {
             notice(Component.translatable("questquill.msg.loading_lang"));
-            tables.whenComplete((v, err) -> Minecraft.getInstance().execute(retry));
+            // retried only on success: a failed read would fail again and loop forever
+            tables.whenComplete((v, err) -> Minecraft.getInstance().execute(
+                    err == null ? retry : () -> langError(err)));
+            return null;
+        }
+        if (tables.isCompletedExceptionally()) {
+            tables.whenComplete((v, err) -> langError(err)); // already done: runs at once
             return null;
         }
         return langs;
     }
 
-    /** One translatable field. {@code official}: a human translation exists, never machine translated. */
+    /**
+     * One translatable field. {@code official}: a human translation exists, never machine translated;
+     * {@code override}: it is the player's own (shown by this mod only, not by FTB Quests).
+     */
     private record Field(QuestObjectBase object, List<String> lines, boolean list, boolean official,
-                         @Nullable String context) {
+                         boolean override, @Nullable String context) {
     }
 
     private static List<Field> collect(Quest quest, Langs langs) {
@@ -367,7 +378,7 @@ public final class TranslateController {
             }
         }
         boolean official = override || todo.isEmpty();
-        out.add(new Field(object, official ? List.of() : todo, list, official, context));
+        out.add(new Field(object, official ? List.of() : todo, list, official, override, context));
     }
 
     /** The plain source text of a title (a key's source text), for the model's context. */
@@ -428,6 +439,11 @@ public final class TranslateController {
 
     private void notice(Component c) {
         ui.notice(c);
+    }
+
+    private void langError(Throwable err) {
+        Throwable cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
+        error(Component.translatable("questquill.error.lang", String.valueOf(cause.getMessage())));
     }
 
     private void error(Component c) {
