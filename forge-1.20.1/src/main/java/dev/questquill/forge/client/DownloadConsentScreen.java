@@ -61,6 +61,7 @@ public final class DownloadConsentScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float partialTick) {
+        renderBackground(g); // 1.20.1's Screen.render draws only the widgets
         super.render(g, mouseX, mouseY, partialTick);
         g.drawCenteredString(font, title, width / 2, 24, 0xFFFFFF);
         label.renderCentered(g, width / 2, 50);

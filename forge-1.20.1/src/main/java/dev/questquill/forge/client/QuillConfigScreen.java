@@ -21,6 +21,7 @@ import net.minecraft.client.resources.language.I18n;
 import net.minecraft.client.resources.language.LanguageInfo;
 import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
 import net.minecraftforge.common.ForgeConfigSpec;
 import org.jetbrains.annotations.Nullable;
 
@@ -408,10 +409,29 @@ public final class QuillConfigScreen extends Screen {
                                boolean hovered, float partialTick) {
                 int labelWidth = rowWidth - WIDGET_WIDTH - 8;
                 g.drawString(font, font.substrByWidth(label, labelWidth).getString(), left, top + 6, 0xFFFFFF);
+                if (hovered && mouseX < left + labelWidth) {
+                    labelTooltip(labelWidth);
+                }
                 int inset = widget instanceof EditBox ? 1 : 0;
                 widget.setX(left + rowWidth - WIDGET_WIDTH + inset);
                 widget.setY(top + inset);
                 widget.render(g, mouseX, mouseY, partialTick);
+            }
+
+            /** The label explains the setting too: its widget's tooltip, after the whole label if it was cut. */
+            private void labelTooltip(int labelWidth) {
+                Minecraft mc = QuillConfigScreen.this.minecraft;
+                List<FormattedCharSequence> lines = new ArrayList<>();
+                if (font.width(label) > labelWidth) {
+                    lines.addAll(Tooltip.splitTooltip(mc, label));
+                }
+                Tooltip tip = widget.getTooltip();
+                if (tip != null) {
+                    lines.addAll(tip.toCharSequence(mc));
+                }
+                if (!lines.isEmpty()) {
+                    setTooltipForNextRenderPass(lines);
+                }
             }
 
             @Override

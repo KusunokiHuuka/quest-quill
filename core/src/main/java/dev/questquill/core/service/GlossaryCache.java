@@ -40,8 +40,13 @@ public final class GlossaryCache {
 
     private final Source source;
     private final Executor executor;
-    private volatile Spec builtSpec;
-    private volatile GlossaryIndex built = GlossaryIndex.empty();
+    /** The built index with its spec, published together (one read gives a matching pair). */
+    private record Built(Spec spec, GlossaryIndex index) {
+    }
+
+    private static final Built NONE = new Built(null, GlossaryIndex.empty());
+
+    private volatile Built built = NONE;
     private Spec pendingSpec;
     private CompletableFuture<GlossaryIndex> pending;
     private int epoch;
@@ -53,8 +58,8 @@ public final class GlossaryCache {
 
     /** The index for {@code spec} if it is built, else an empty one. Never blocks. */
     public GlossaryIndex current(Spec spec) {
-        GlossaryIndex b = built;
-        return spec.equals(builtSpec) ? b : GlossaryIndex.empty();
+        Built b = built;
+        return spec.equals(b.spec()) ? b.index() : GlossaryIndex.empty();
     }
 
     /** True while an index is being built. */
@@ -67,8 +72,9 @@ public final class GlossaryCache {
      * completes exceptionally and is tried again on the next call. Call on the main thread.
      */
     public synchronized CompletableFuture<GlossaryIndex> prepare(Spec spec) {
-        if (spec.equals(builtSpec)) {
-            return CompletableFuture.completedFuture(built);
+        Built b = built;
+        if (spec.equals(b.spec())) {
+            return CompletableFuture.completedFuture(b.index());
         }
         if (pending != null && spec.equals(pendingSpec)) {
             return pending;
@@ -84,8 +90,7 @@ public final class GlossaryCache {
                     return; // invalidated, or replaced by another spec
                 }
                 if (index != null) {
-                    built = index;
-                    builtSpec = spec;
+                    built = new Built(spec, index);
                 } else {
                     LOG.log(Level.WARNING, "Could not build the name glossary", err);
                 }
@@ -99,8 +104,7 @@ public final class GlossaryCache {
     /** Resources changed: build again on next use. */
     public synchronized void invalidate() {
         epoch++;
-        builtSpec = null;
-        built = GlossaryIndex.empty();
+        built = NONE;
         pending = null;
         pendingSpec = null;
     }

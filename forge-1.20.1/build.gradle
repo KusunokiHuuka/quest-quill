@@ -47,6 +47,12 @@ legacyForge {
             gameDirectory = project.file('run/client')
             systemProperty 'forge.logging.console.level', 'info'
         }
+        // a dedicated server with the mod: it must start, the client-only mod doing nothing there
+        server {
+            server()
+            gameDirectory = project.file('run/server')
+            programArgument '--nogui'
+        }
         devtest {
             client()
             gameDirectory = project.file(findProperty('devtest.dir') ?: 'run/devtest')

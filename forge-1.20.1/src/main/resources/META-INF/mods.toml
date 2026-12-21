@@ -9,8 +9,8 @@ displayName = "Quest Quill"
 authors = "KusunokiHuuka"
 logoFile = "questquill.png"
 description = '''
-Translates FTB Quests quest books with PLaMo 3 Translate, running locally.
-Press G in the quest book to translate the open quest.
+Translates FTB Quests quest books and GuideME guides with PLaMo 3 Translate, running locally.
+Press G in the quest book or a guide to translate the open quest or page.
 '''
 
 [[dependencies.questquill]]

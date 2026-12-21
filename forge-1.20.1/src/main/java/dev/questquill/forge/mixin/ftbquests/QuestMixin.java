@@ -4,9 +4,12 @@ import dev.ftb.mods.ftbquests.quest.Quest;
 import dev.questquill.forge.client.QuestTextHook;
 import dev.questquill.forge.client.QuestTextHook.TextField;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.ModifyArg;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 import java.util.List;
 
@@ -30,9 +33,28 @@ public abstract class QuestMixin {
         return QuestTextHook.list(quest, TextField.QUEST_DESC, quest.getRawDescription());
     }
 
+    /**
+     * The lines {@code buildDescriptionIndex} works on, worked out once per call: it reads the
+     * field for every line (the loop test and the body), and each read would resolve them all.
+     */
+    @Unique
+    private List<String> questquill$pageLines;
+
+    @Inject(method = "buildDescriptionIndex", at = @At("HEAD"))
+    private void questquill$pagesStart(CallbackInfoReturnable<?> cir) {
+        Quest quest = (Quest) (Object) this;
+        questquill$pageLines = QuestTextHook.list(quest, TextField.QUEST_DESC, quest.getRawDescription());
+    }
+
     @Redirect(method = "buildDescriptionIndex", at = @At(value = "FIELD",
             target = "Ldev/ftb/mods/ftbquests/quest/Quest;rawDescription:Ljava/util/List;"))
     private List<String> questquill$pages(Quest quest) {
-        return QuestTextHook.list(quest, TextField.QUEST_DESC, quest.getRawDescription());
+        List<String> lines = questquill$pageLines;
+        return lines != null ? lines : QuestTextHook.list(quest, TextField.QUEST_DESC, quest.getRawDescription());
+    }
+
+    @Inject(method = "buildDescriptionIndex", at = @At("RETURN"))
+    private void questquill$pagesEnd(CallbackInfoReturnable<?> cir) {
+        questquill$pageLines = null;
     }
 }

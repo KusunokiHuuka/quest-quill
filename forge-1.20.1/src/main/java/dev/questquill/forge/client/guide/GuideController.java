@@ -24,7 +24,9 @@ import org.slf4j.Logger;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
@@ -211,39 +213,48 @@ public final class GuideController {
                 onGuideKey(again);
             }
         };
-        // pages in the target language already are left out; the rest share one language pair
-        Langs langs = null;
+        // pages in the target language already are left out; the rest are grouped by their
+        // language (a pack may translate some pages to the game's language, not all)
         List<ParsedGuidePage> pages = new ArrayList<>();
-        for (ParsedGuidePage p : GuideHook.original(guide::getPages)) {
+        Map<Langs, List<ParsedGuidePage>> byLangs = new LinkedHashMap<>();
+        // pages in the sidebar first, then the rest, each by id
+        List<ParsedGuidePage> all = new ArrayList<>(GuideHook.original(guide::getPages));
+        all.sort(Comparator.comparing((ParsedGuidePage p) -> p.getFrontmatter().navigationEntry() == null)
+                .thenComparing(p -> p.getId().toString()));
+        for (ParsedGuidePage p : all) {
             Langs l = TargetLanguage.langs(p.getLanguage());
-            if (l != null && (langs == null || langs.equals(l))) {
-                langs = l;
+            if (l != null) {
                 pages.add(p);
+                byLangs.computeIfAbsent(l, k -> new ArrayList<>()).add(p);
             }
         }
-        if (langs == null) {
+        if (byLangs.isEmpty()) {
             checkReady(guide.getDefaultLanguage(), retry); // says why
             return;
         }
-        if (checkReady(langs.sourceLocale(), retry) == null) {
-            return;
+        List<Part> parts = new ArrayList<>();
+        for (Map.Entry<Langs, List<ParsedGuidePage>> e : byLangs.entrySet()) {
+            Langs langs = e.getKey();
+            if (checkReady(langs.sourceLocale(), retry) == null) {
+                return;
+            }
+            QuestTextTranslator qt = service.translator(langs);
+            if (qt == null) {
+                return;
+            }
+            List<TranslateUi.Job> jobs = new ArrayList<>();
+            for (ParsedGuidePage p : e.getValue()) {
+                jobs.addAll(jobs(guideId, p));
+            }
+            if (!jobs.isEmpty()) {
+                parts.add(new Part(langs, qt, jobs));
+            }
         }
-        QuestTextTranslator qt = service.translator(langs);
-        if (qt == null) {
-            return;
-        }
-        // pages in the sidebar first, then the rest, each by id
-        pages.sort(Comparator.comparing((ParsedGuidePage p) -> p.getFrontmatter().navigationEntry() == null)
-                .thenComparing(p -> p.getId().toString()));
-        List<TranslateUi.Job> jobs = new ArrayList<>();
-        for (ParsedGuidePage p : pages) {
-            jobs.addAll(jobs(guideId, p));
-        }
-        if (jobs.isEmpty()) {
+        if (parts.isEmpty()) {
             ui.notice(Component.translatable("questquill.msg.nothing_guide"));
             return;
         }
-        boolean missing = TranslateUi.anyMissing(jobs, qt.lineTranslator());
+        boolean missing = parts.stream().anyMatch(p -> TranslateUi.anyMissing(p.jobs(), p.qt().lineTranslator()));
         if (missing && !ui.engineReady(retry)) {
             return;
         }
@@ -261,12 +272,18 @@ public final class GuideController {
         int run = ui.startBatch(group);
         ui.notice(Component.translatable("questquill.msg.guide_started", name, pages.size(),
                 TranslateUi.BATCH_KEY.getTranslatedKeyMessage()));
-        submit(langs, jobs, qt, group, Priority.BATCH, false)
+        CompletableFuture.allOf(parts.stream()
+                        .map(p -> submit(p.langs(), p.jobs(), p.qt(), group, Priority.BATCH, false))
+                        .toArray(CompletableFuture[]::new))
                 .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
                     if (ui.finishBatch(group, run) && err == null) {
                         ui.notice(Component.translatable("questquill.msg.guide_finished", name));
                     }
                 }));
+    }
+
+    /** The pages of one source language in a whole-guide run. */
+    private record Part(Langs langs, QuestTextTranslator qt, List<TranslateUi.Job> jobs) {
     }
 
     // ---- shared ----

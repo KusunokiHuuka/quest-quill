@@ -12,8 +12,10 @@ import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -311,11 +313,21 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
     }
 
     /**
-     * Stops the server. Safe to call more than once. A server still downloading or starting stops
-     * by itself once it sees the close; the next backend waits for that ({@link #previousShutdown}).
+     * Stops the server, waiting for the process. Safe to call more than once. A server still
+     * downloading or starting stops by itself once it sees the close; the next backend waits for
+     * that ({@link #previousShutdown}).
      */
     @Override
     public void close() {
+        closeAsync(Runnable::run);
+    }
+
+    /**
+     * Like {@link #close}, but the process is stopped on {@code executor} (stopping waits for it).
+     * The next backend waits for the stop from the moment this returns, so it never starts while
+     * the old server is still running. If the executor refuses the task, it runs here.
+     */
+    public void closeAsync(Executor executor) {
         if (closed) {
             return;
         }
@@ -325,18 +337,38 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
         synchronized (this) {
             f = ready;
         }
-        CompletableFuture<Void> gone = f == null
-                ? CompletableFuture.completedFuture(null)
-                : f.handle((r, err) -> {
-                    if (r != null) {
-                        stop(r);
-                    }
-                    return null;
-                });
+        CompletableFuture<Void> gone = new CompletableFuture<>();
         synchronized (ManagedServerBackend.class) {
             previousShutdown = CompletableFuture.allOf(previousShutdown, gone);
         }
         starter.shutdown();
+        if (f == null) {
+            gone.complete(null);
+            return;
+        }
+        Executor orHere = task -> {
+            try {
+                executor.execute(task);
+            } catch (RejectedExecutionException e) {
+                task.run();
+            }
+        };
+        f.whenCompleteAsync((r, err) -> {
+            try {
+                if (r != null) {
+                    stop(r);
+                }
+            } finally {
+                gone.complete(null);
+            }
+        }, orHere);
+    }
+
+    /** Completes when every closed backend's server is gone (for tests). */
+    static CompletableFuture<Void> previousShutdown() {
+        synchronized (ManagedServerBackend.class) {
+            return previousShutdown;
+        }
     }
 
     @Override
