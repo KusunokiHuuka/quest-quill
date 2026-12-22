@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
 import java.io.IOException;
+import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
@@ -20,9 +21,10 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
@@ -65,6 +67,8 @@ public final class TranslationCache implements AutoCloseable {
     private final Path file;
     private final Path lockFile;
     private final Map<String, Entry> map = new ConcurrentHashMap<>();
+    /** Keys whose translation failed for good this session ({@link #markFailed}); never written. */
+    private final Set<String> failed = ConcurrentHashMap.newKeySet();
     private final List<String> pending = new ArrayList<>();
     private final ScheduledExecutorService writer;
     private final ReentrantLock ioLock = new ReentrantLock();
@@ -74,12 +78,15 @@ public final class TranslationCache implements AutoCloseable {
     private TranslationCache(Path file) {
         this.file = file;
         this.lockFile = file.resolveSibling(file.getFileName() + ".lock");
-        this.writer = Executors.newSingleThreadScheduledExecutor(r -> {
+        ScheduledThreadPoolExecutor w = new ScheduledThreadPoolExecutor(1, r -> {
             Thread t = new Thread(r, "questquill-cache-writer");
             t.setDaemon(true);
             t.setPriority(Thread.MIN_PRIORITY);
             return t;
         });
+        // close() writes the rest itself: do not sit out the delay of a planned write
+        w.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+        this.writer = w;
     }
 
     /** Loads the file (creating its directory if needed). Blocking: call it off the render thread. */
@@ -95,7 +102,9 @@ public final class TranslationCache implements AutoCloseable {
             return;
         }
         int lines = 0;
-        try (Lock ignored = lock(); BufferedReader r = Files.newBufferedReader(file, StandardCharsets.UTF_8)) {
+        try (Lock ignored = lock(); BufferedReader r = new BufferedReader(
+                // not Files.newBufferedReader: that one fails on a character cut in half by a crash
+                new InputStreamReader(Files.newInputStream(file), StandardCharsets.UTF_8))) {
             String line;
             while ((line = r.readLine()) != null) {
                 if (line.isBlank()) {
@@ -121,6 +130,18 @@ public final class TranslationCache implements AutoCloseable {
         return Optional.ofNullable(map.get(key));
     }
 
+    /**
+     * The model could not translate this text (every attempt broke the markup). Remembered until
+     * the game closes, so it is not asked again each time; a later {@link #put} takes it back.
+     */
+    public void markFailed(String key) {
+        failed.add(key);
+    }
+
+    public boolean isFailed(String key) {
+        return failed.contains(key);
+    }
+
     public int size() {
         return map.size();
     }
@@ -137,6 +158,7 @@ public final class TranslationCache implements AutoCloseable {
                 return;
             }
             map.put(key, new Entry(value, quality));
+            failed.remove(key);
             pending.add(o.toString());
             scheduleFlush(FLUSH_DELAY_MS);
         }
@@ -232,6 +254,7 @@ public final class TranslationCache implements AutoCloseable {
             synchronized (pending) {
                 n = map.size();
                 map.clear();
+                failed.clear();
                 pending.clear();
             }
         }

@@ -417,7 +417,9 @@ public final class TranslateController {
                     notice(Component.translatable("questquill.msg.overrides_loaded", overrides.size(), fileName));
                 }
             }
-            case FAILED -> error(Component.translatable("questquill.error.overrides", fileName, overrides.lastError()));
+            case FAILED -> error(overrides.errorLine() > 0
+                    ? Component.translatable("questquill.error.overrides_line", fileName, overrides.errorLine())
+                    : Component.translatable("questquill.error.overrides", fileName, overrides.lastError()));
             case REMOVED -> {
                 // nothing to say: the file is gone
             }

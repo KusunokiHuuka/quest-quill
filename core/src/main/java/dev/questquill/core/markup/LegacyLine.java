@@ -9,6 +9,7 @@ import java.util.List;
  *   <li>{@code &x} / {@code §x} formatting codes ({@code 0-9 a-f k-o r}, FTB's {@code z}) and
  *       {@code &#RRGGBB} hex colours;</li>
  *   <li>{@code \x} escapes ({@code \&}, {@code \{}, {@code \n}, ...), kept verbatim as atoms;</li>
+ *   <li>real line breaks, kept as atoms so paragraphs stay apart;</li>
  *   <li>{@code {...}} substitutions (translation keys, links), kept verbatim as atoms.</li>
  * </ul>
  *
@@ -148,6 +149,14 @@ public final class LegacyLine extends MarkedLine {
                     p.text(e); // \& \{ \} \\ ...: the character itself, re-escaped on rebuild
                     i += 2;
                 }
+            } else if (c == '\n' || c == '\r') {
+                // a real line break (paragraphs in one line): kept, the model would join them
+                int end = i + 1;
+                while (end < n && (line.charAt(end) == '\n' || line.charAt(end) == '\r')) {
+                    end++;
+                }
+                p.atom(line.substring(i, end), " ");
+                i = end;
             } else if (c == '{' && line.indexOf('}', i + 1) > i) {
                 int end = line.indexOf('}', i + 1);
                 p.atom(line.substring(i, end + 1), "");

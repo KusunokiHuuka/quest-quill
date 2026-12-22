@@ -111,4 +111,11 @@ class LegacyLineTest {
         assertEquals("Turn iron into <2/>", l.strippedSource());
         assertEquals("鉄を{x}に", l.rebuildStrippedFromOutput("鉄を<2/>に"));
     }
+
+    @Test
+    void lineBreaksAreKept() throws MarkupException {
+        LegacyLine l = LegacyLine.parse("First &apart&r.\n\nSecond part.", S);
+        assertEquals("First <1>part</1>.<2/>Second part.", l.source());
+        assertEquals("最初の&a部分&r。\n\n次の部分。", l.rebuildFromOutput("最初の<1>部分</1>。<2/>次の部分。", true));
+    }
 }

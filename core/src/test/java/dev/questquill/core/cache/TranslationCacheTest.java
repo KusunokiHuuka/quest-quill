@@ -1,11 +1,15 @@
 package dev.questquill.core.cache;
 
+import java.util.Arrays;
+import java.nio.file.StandardOpenOption;
+import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -94,5 +98,32 @@ class TranslationCacheTest {
         assertNotEquals(a, CacheKey.of("v1|m2", "Hello"));
         assertNotEquals(a, CacheKey.of("v1|m", "Hello "));
         assertTrue(a.matches("[0-9a-f]+"));
+    }
+
+    @Test
+    void lineCutInsideACharacterIsSkipped() throws Exception {
+        Path file = dir.resolve("ja.jsonl");
+        try (TranslationCache c = TranslationCache.open(file)) {
+            c.put("k", "鉄", TranslationCache.Quality.OK);
+        }
+        byte[] torn = "{\"k\":\"x\",\"v\":\"鉄".getBytes(StandardCharsets.UTF_8);
+        Files.write(file, Arrays.copyOf(torn, torn.length - 1), StandardOpenOption.APPEND);
+        try (TranslationCache c = TranslationCache.open(file)) {
+            assertEquals(1, c.size());
+            assertEquals("鉄", c.get("k").orElseThrow().value());
+        }
+    }
+
+    @Test
+    void failedUntilTranslatedOrCleared() throws Exception {
+        try (TranslationCache c = TranslationCache.open(dir.resolve("ja.jsonl"))) {
+            c.markFailed("a");
+            c.markFailed("b");
+            c.put("a", "一", TranslationCache.Quality.OK);
+            assertFalse(c.isFailed("a"));
+            assertTrue(c.isFailed("b"));
+            c.clear();
+            assertFalse(c.isFailed("b"));
+        }
     }
 }

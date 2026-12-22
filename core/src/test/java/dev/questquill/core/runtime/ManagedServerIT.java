@@ -1,5 +1,10 @@
 package dev.questquill.core.runtime;
 
+import dev.questquill.core.schedule.TranslationScheduler;
+import dev.questquill.core.glossary.GlossaryIndex;
+import dev.questquill.core.cache.TranslationCache;
+import dev.questquill.core.TranslatorSettings;
+import dev.questquill.core.LineTranslator;
 import dev.questquill.core.engine.GenerationOptions;
 import dev.questquill.core.prompt.PfmlPrompt;
 import org.junit.jupiter.api.AfterEach;
@@ -117,5 +122,30 @@ class ManagedServerIT {
             }
             Thread.sleep(200);
         }
+    }
+
+    @Test
+    void lineBreaksSurviveTheRealModel() throws Exception {
+        ServerRegistry registry = new ServerRegistry(tmp.resolve("servers"), ProcessHandle.current().pid());
+        try (ManagedServerBackend b = backend(Duration.ofMinutes(1), registry);
+             TranslationScheduler scheduler = new TranslationScheduler(2);
+             TranslationCache cache = TranslationCache.open(tmp.resolve("cache.jsonl"))) {
+            LineTranslator t = new LineTranslator(b, scheduler, cache, GlossaryIndex::empty,
+                    TranslatorSettings.defaults(ModelCatalog.modelId("2b")));
+            for (String line : List.of(
+                    "Welcome to the pack!\n\nStart by punching a tree to get some wood.",
+                    "Build a &aBlast Furnace&r first.\nIt smelts ores twice as fast.\nYou will need it for steel.",
+                    "[\"The reactor needs cooling.\\n\\nPlace water around it, or it will explode.\"]")) {
+                LineTranslator.Result r = t.translate(line, null, TranslationScheduler.Priority.INTERACTIVE, null, false)
+                        .get(3, TimeUnit.MINUTES);
+                System.out.println(r);
+                assertEquals(LineTranslator.Outcome.TRANSLATED, r.outcome(), r.text());
+                assertEquals(breaks(line), breaks(r.text()), r.text());
+            }
+        }
+    }
+
+    private static int breaks(String s) {
+        return s.replace("\\n", "\n").split("\n", -1).length;
     }
 }

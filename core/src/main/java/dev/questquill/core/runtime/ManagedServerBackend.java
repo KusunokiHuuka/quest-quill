@@ -216,7 +216,12 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
                 o = new LlamaServerProcess.Options(o.contextSize(), o.parallel(), 0, o.lowPriority());
             }
             LlamaServerProcess process = LlamaServerProcess.start(exe, model, o, log, config.startTimeout(), () -> closed);
-            registry.register(process.pid());
+            try {
+                registry.register(process.pid());
+            } catch (IOException e) {
+                // only needed to clean up after a crash: the server is still used, and stopped as usual
+                LOG.log(Level.WARNING, "could not record the running llama-server", e);
+            }
             LlamaServerBackend backend = new LlamaServerBackend(process.baseUri(), LlamaServerBackend.defaultClient());
             warmUp(backend, () -> closed);
             if (closed) {

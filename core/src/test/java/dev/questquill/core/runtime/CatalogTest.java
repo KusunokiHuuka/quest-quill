@@ -52,7 +52,8 @@ class CatalogTest {
         for (String size : ModelCatalog.SIZES) {
             Artifact a = ModelCatalog.find(size).orElseThrow();
             assertEquals(ModelCatalog.modelId(size) + ".gguf", a.fileName());
-            assertTrue(a.url().toString().startsWith("https://huggingface.co/pfnet/"));
+            assertTrue(a.url().toString().matches("https://huggingface\\.co/pfnet/[^/]+/resolve/[0-9a-f]{40}/[^/]+"),
+                    "a fixed revision, as the hash is: " + a.url());
         }
         assertTrue(ModelCatalog.find("70b").isEmpty());
     }
@@ -64,4 +65,6 @@ class CatalogTest {
         assertEquals(List.of("llama-server", "-m", "m.gguf", "--host", "127.0.0.1", "--port", "4321",
                 "-c", "2048", "--parallel", "2", "-ngl", "99", "--no-webui", "--prio", "-1"), cmd);
     }
+
+
 }

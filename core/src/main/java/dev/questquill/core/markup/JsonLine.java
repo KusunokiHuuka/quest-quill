@@ -150,7 +150,7 @@ public final class JsonLine extends MarkedLine {
         if (content.has("fallback") && content.get("fallback").isJsonPrimitive()) {
             return content.get("fallback").getAsString();
         }
-        return "";
+        return content.has("text") ? " " : ""; // a line break
     }
 
     // ------------------------------------------------------------------ parsing
@@ -209,9 +209,28 @@ public final class JsonLine extends MarkedLine {
     }
 
     private static void addText(String text, JsonObject style, List<Leaf> out) {
-        if (!text.isEmpty()) {
-            out.add(new Leaf(style, text, null));
+        // line breaks are atoms of their own: the model would join the paragraphs
+        int pos = 0;
+        while (pos < text.length()) {
+            boolean breaks = isBreak(text.charAt(pos));
+            int end = pos + 1;
+            while (end < text.length() && isBreak(text.charAt(end)) == breaks) {
+                end++;
+            }
+            String part = text.substring(pos, end);
+            if (breaks) {
+                JsonObject content = new JsonObject();
+                content.addProperty("text", part);
+                out.add(new Leaf(style, null, content));
+            } else {
+                out.add(new Leaf(style, part, null));
+            }
+            pos = end;
         }
+    }
+
+    private static boolean isBreak(char c) {
+        return c == '\n' || c == '\r';
     }
 
     /** Style keys set on this element itself (for an array, on its first element). */
