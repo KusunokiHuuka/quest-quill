@@ -59,6 +59,9 @@ neoforge-1.21.1/  Phase 2: mixins, keys, screen refresh, config. One such module
 titles). Lines are not merged into paragraphs: in FTB Quests a line is a layout row and images and
 page breaks are lines too, so merging would shift them. Naturalness comes from context instead:
 the quest title plus two lines before and one after go into PLaMo's `context` slot.
+The other way round, a plain line holding several paragraphs (`\n` inside it) is cut at its line
+breaks when it is over 600 characters, or when its tags did not survive as a whole: 2B lost the
+tags of 10 of ATM10's 37 longest texts, but of only 1 paragraph in 128. The result is one line again.
 
 **Line kinds** follow `TextUtils.parseRawText` in FTB Quests 2101:
 
@@ -159,10 +162,11 @@ through it; no code path checks for Japanese except the `form` option, which onl
   1 for Japanese, Chinese and most European languages; Korean 1.75, Hindi 3.25, Tamil 4, Khmer
   5.5, Telugu 7, Malayalam and Sinhala 8, Burmese 8.5. The old fixed `chars + 32` would have cut
   off about 15 languages. The managed server's context per slot follows the target language
-  (1024 → 8192 for Burmese; the server restarts when the target changes). VRAM cost is small:
+  (2048 → 8192 for Burmese; the server restarts when the target changes). VRAM cost is small:
   2B with 2 slots used +1,747 MiB at a 2,048-token context and +1,974 MiB at 16,384.
 - **Cut-off output** (`stop_type: limit`, OpenAI `finish_reason: length`) is a failed attempt: it
-  is retried and then left original, never cached.
+  is retried and then left original, never cached. So is a line too long for the context
+  (llama-server's HTTP 400 `exceed_context_size_error`): it does not stop the rest of a chapter.
 - **Joining lines** in an answer uses no space for Japanese, Chinese, Thai, Khmer and Burmese.
 - **Spaces between Japanese or Chinese words** are dropped (`markup/CjkSpaces`): translating an
   English name word by word ("Electric Blast Furnace metal"), the model sometimes keeps its spaces
@@ -416,7 +420,7 @@ llama-server with `-Pftbq.home=<folder with runtime and 2B model>`). Config `[en
   missing bytes), where to, and the model license (PLaMo Community License, link button).
   Agreeing writes `download-consent.txt` in the instance's `questquill/`: asked once per instance. Nothing
   is asked when the files are already there.
-- `llama-server -m … --host 127.0.0.1 --port <free> -c <1024 × slots> --parallel <slots>
+- `llama-server -m … --host 127.0.0.1 --port <free> -c <2048 × slots> --parallel <slots>
   -ngl <gpuLayers, 99> --no-webui --prio -1`, started on the first request after `G`, never
   before: opening the quest book does not touch the GPU. Requests made while it installs or
   starts wait for it; the overlay shows "downloading 45% (812 MB / 1.7 GB)", "checking",

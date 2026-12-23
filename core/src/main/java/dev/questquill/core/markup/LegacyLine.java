@@ -169,6 +169,103 @@ public final class LegacyLine extends MarkedLine {
         return p.finish(syntax);
     }
 
+    /**
+     * A line cut at its line breaks. Each text is a line of its own: the codes active where it
+     * starts are repeated in front of it, so {@code "&aOne\\n\\nTwo&r"} gives {@code "&aOne"} and
+     * {@code "&aTwo&r"}.
+     *
+     * @param breaks what stood between the texts, verbatim; one less than {@code texts}
+     */
+    public record Paragraphs(List<String> texts, List<String> breaks) {
+
+        /** One line again, from the texts or their translations. Styles do not run into the next text. */
+        public String join(List<String> translated) {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < translated.size(); i++) {
+                String t = translated.get(i);
+                sb.append(t);
+                if (i < breaks.size()) {
+                    if (!codesAtEnd(t).isEmpty()) {
+                        sb.append(RESET);
+                    }
+                    sb.append(breaks.get(i));
+                }
+            }
+            return sb.toString();
+        }
+    }
+
+    /** Cuts {@code line} at its line breaks, real ones and {@code \n}. */
+    public static Paragraphs paragraphs(String line) {
+        List<String> texts = new ArrayList<>();
+        List<String> breaks = new ArrayList<>();
+        String active = "";
+        String prefix = "";
+        int start = 0;
+        int i = 0;
+        while (i < line.length()) {
+            int end = breakEnd(line, i);
+            if (end == i) {
+                String code = codeAt(line, i);
+                if (code != null) {
+                    active = applyCodes(active, List.of(code));
+                }
+                i = next(line, i, code);
+                continue;
+            }
+            for (int e = end; e < line.length(); end = e) {
+                // the whole run, with the spaces in it and after it (an indented paragraph)
+                e = Character.isWhitespace(line.charAt(e)) ? e + 1 : breakEnd(line, e);
+                if (e == end) {
+                    break;
+                }
+            }
+            texts.add(prefix + line.substring(start, i));
+            breaks.add(line.substring(i, end));
+            prefix = active;
+            start = end;
+            i = end;
+        }
+        texts.add(prefix + line.substring(start));
+        return new Paragraphs(List.copyOf(texts), List.copyOf(breaks));
+    }
+
+    /** The end of the line break at {@code i}, or {@code i} when there is none. */
+    private static int breakEnd(String line, int i) {
+        char c = line.charAt(i);
+        if (c == '\n' || c == '\r') {
+            return i + 1;
+        }
+        return line.startsWith("\\n", i) ? i + 2 : i;
+    }
+
+    /** Past the code, escape, substitution or character at {@code i}, as {@link #parse} reads them. */
+    private static int next(String line, int i, String code) {
+        if (code != null) {
+            return i + code.length();
+        }
+        char c = line.charAt(i);
+        if (c == '\\') {
+            return Math.min(line.length(), i + 2);
+        }
+        int close = c == '{' ? line.indexOf('}', i + 1) : -1;
+        return close > i ? close + 1 : i + 1;
+    }
+
+    /** The codes still active after the line's last character. */
+    private static String codesAtEnd(String line) {
+        String active = "";
+        int i = 0;
+        while (i < line.length()) {
+            String code = codeAt(line, i);
+            if (code != null) {
+                active = applyCodes(active, List.of(code));
+            }
+            i = next(line, i, code);
+        }
+        return active;
+    }
+
     /** Accumulates segments while scanning a line. */
     private static final class Parser {
         private final List<Seg> segs = new ArrayList<>();

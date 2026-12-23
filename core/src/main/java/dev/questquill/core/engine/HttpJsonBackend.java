@@ -49,6 +49,10 @@ abstract class HttpJsonBackend implements TranslationBackend {
                         Throwable cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
                         throw new BackendException(name() + ": cannot reach " + req.uri() + " (" + cause + ")", cause);
                     }
+                    if (resp.statusCode() == 400 && resp.body().contains("exceed_context_size_error")) {
+                        // llama-server: this one text is too long; the server is fine
+                        throw new OutputTruncatedException(name() + ": prompt too long: " + abbreviate(resp.body()));
+                    }
                     if (resp.statusCode() / 100 != 2) {
                         throw new BackendException(name() + ": HTTP " + resp.statusCode() + " from " + req.uri()
                                 + ": " + abbreviate(resp.body()));

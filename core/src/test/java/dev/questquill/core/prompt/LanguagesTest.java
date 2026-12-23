@@ -55,8 +55,8 @@ class LanguagesTest {
         assertEquals(1.0, Languages.tokensPerChar("ja"));
         assertTrue(Languages.tokensPerChar("my") > 8);
         assertEquals(1.0, Languages.tokensPerChar("unknown"));
-        assertEquals(1024, Languages.contextPerSlot("ja"));
-        assertEquals(1024, Languages.contextPerSlot("fr"));
+        assertEquals(2048, Languages.contextPerSlot("ja"));
+        assertEquals(2048, Languages.contextPerSlot("fr"));
         assertEquals(2048, Languages.contextPerSlot("ko"));
         assertEquals(4096, Languages.contextPerSlot("hi"));
         assertEquals(8192, Languages.contextPerSlot("my"));

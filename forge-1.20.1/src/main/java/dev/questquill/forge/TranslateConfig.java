@@ -134,7 +134,7 @@ public final class TranslateConfig {
                 .translation("questquill.configuration.serverApi")
                 .defineEnum("serverApi", ServerApi.LLAMA_SERVER);
         SERVER_URL = b.comment("EXTERNAL only. Server address. Start llama-server with the PLaMo 3 Translate GGUF, e.g.",
-                        "  llama-server -m plamo-3-translate-2b-Q4_K_M.gguf -c 2048 --parallel 2 -ngl 99 --port 8080")
+                        "  llama-server -m plamo-3-translate-2b-Q4_K_M.gguf -c 4096 --parallel 2 -ngl 99 --port 8080")
                 .translation("questquill.configuration.serverUrl")
                 .define("serverUrl", "http://127.0.0.1:8080");
         SERVER_MODEL = b.comment("OPENAI only: the model name to send (as the server lists it).")

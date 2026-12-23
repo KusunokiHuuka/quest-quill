@@ -362,4 +362,33 @@ class LineTranslatorTest {
         assertEquals("訳", batch.get(5, TimeUnit.SECONDS).text());
         assertTrue(alone.isCompletedExceptionally());
     }
+
+    @Test
+    void longLineIsTranslatedByParagraph() throws Exception {
+        FakeBackend b = new FakeBackend(s -> s.replace("Smelt ", "精錬"));
+        LineTranslator t = translator(b);
+        String first = "Smelt &airon&r. " + "x".repeat(600);
+        Result r = run(t, first + "\\n\\nSmelt &bgold&r.\\n---");
+        assertEquals(Outcome.TRANSLATED, r.outcome());
+        assertEquals("精錬&airon&r. " + "x".repeat(600) + "\\n\\n精錬&bgold&r.\\n---", r.text());
+        assertEquals(2, b.calls());
+        assertTrue(b.prompts.stream().anyMatch(p -> p.contains("ctx\nSmelt iron.")), "the paragraph before is context");
+    }
+
+    @Test
+    void brokenTagsFallBackToParagraphsBeforeDroppingTheStyle() throws Exception {
+        // the model breaks the tags of the whole line, not of a single paragraph
+        FakeBackend b = new FakeBackend(s -> s.contains("<2>") ? "<1>壊れた" : s.replace("Smelt ", "精錬"));
+        Result r = run(translator(b), "Smelt &airon&r.\\nSmelt &bgold&r.");
+        assertEquals(new Result("精錬&airon&r.\\n精錬&bgold&r.", Outcome.TRANSLATED), r);
+    }
+
+    @Test
+    void oneBadParagraphDoesNotSpoilTheOthers() throws Exception {
+        FakeBackend b = new FakeBackend(s -> s.contains("gold") ? "" : s.replace("Smelt ", "精錬"));
+        String gold = "Smelt gold " + "x".repeat(600);
+        LineTranslator t = translator(b);
+        assertEquals(new Result("精錬iron.\\n" + gold, Outcome.STRIPPED), run(t, "Smelt iron.\\n" + gold));
+        assertEquals(new Result(gold + "\\n" + gold, Outcome.ORIGINAL), run(t, gold + "\\n" + gold));
+    }
 }

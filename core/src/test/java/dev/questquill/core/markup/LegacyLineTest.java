@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -117,5 +119,23 @@ class LegacyLineTest {
         LegacyLine l = LegacyLine.parse("First &apart&r.\n\nSecond part.", S);
         assertEquals("First <1>part</1>.<2/>Second part.", l.source());
         assertEquals("最初の&a部分&r。\n\n次の部分。", l.rebuildFromOutput("最初の<1>部分</1>。<2/>次の部分。", true));
+    }
+
+    @Test
+    void paragraphsCarryTheirStyleAndJoinAgain() {
+        String line = "&aOne &lbold\\n\\n  Two&r three\n{a\\nb} \\\\n four\\n&bFive";
+        LegacyLine.Paragraphs p = LegacyLine.paragraphs(line);
+        assertEquals(List.of("&aOne &lbold", "&a&lTwo&r three", "{a\\nb} \\\\n four", "&bFive"), p.texts());
+        assertEquals(List.of("\\n\\n  ", "\n", "\\n"), p.breaks());
+        assertEquals("&aOne &lbold&r\\n\\n  &a&lTwo&r three\n{a\\nb} \\\\n four\\n&bFive", p.join(p.texts()));
+        // a coloured run the translation moved to the end does not colour the next paragraph
+        assertEquals("最初 &a太字&r\\n\\n  二\n三\\n四", p.join(List.of("最初 &a太字", "二", "三", "四")));
+    }
+
+    @Test
+    void oneParagraphStaysAsItIs() {
+        assertEquals(List.of("&aOne&r line"), LegacyLine.paragraphs("&aOne&r line").texts());
+        assertEquals(List.of(""), LegacyLine.paragraphs("").texts());
+        assertEquals(List.of("a", ""), LegacyLine.paragraphs("a\\n").texts());
     }
 }
