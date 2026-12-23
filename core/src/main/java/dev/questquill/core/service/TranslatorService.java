@@ -5,8 +5,10 @@ import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
 import dev.questquill.core.TranslatorSettings;
 import dev.questquill.core.cache.TranslationCache;
+import dev.questquill.core.engine.BackendException;
 import dev.questquill.core.engine.LlamaServerBackend;
 import dev.questquill.core.engine.OpenAiChatBackend;
+import dev.questquill.core.engine.Problem;
 import dev.questquill.core.engine.TranslationBackend;
 import dev.questquill.core.glossary.GlossaryIndex;
 import dev.questquill.core.markup.TagSyntax;
@@ -316,7 +318,7 @@ public final class TranslatorService {
                 throw new IllegalArgumentException("not an http URL");
             }
         } catch (IllegalArgumentException ex) {
-            return new BrokenBackend("serverUrl is not a valid URL: " + url);
+            return new BrokenBackend(url);
         }
         return switch (e.api()) {
             case LLAMA_SERVER -> new LlamaServerBackend(uri, LlamaServerBackend.defaultClient());
@@ -368,10 +370,11 @@ public final class TranslatorService {
     }
 
     /** Fails every request with a configuration error, so the overlay can show it. */
-    private record BrokenBackend(String message) implements TranslationBackend {
+    private record BrokenBackend(String url) implements TranslationBackend {
         @Override
         public CompletableFuture<String> complete(String prompt, dev.questquill.core.engine.GenerationOptions options) {
-            return CompletableFuture.failedFuture(new dev.questquill.core.engine.BackendException(message));
+            return CompletableFuture.failedFuture(new BackendException(Problem.BAD_URL,
+                    "serverUrl is not a valid URL: " + url, null, url));
         }
 
         @Override

@@ -28,7 +28,8 @@ public final class LlamaServerBackend extends HttpJsonBackend {
         body.add("stop", stopArray());
         return post("completion", body).thenApply(json -> {
             if (!json.has("content")) {
-                throw new BackendException(name() + ": response has no content: " + abbreviate(json.toString()));
+                throw new BackendException(Problem.BAD_RESPONSE,
+                        name() + ": response has no content: " + abbreviate(json.toString()), null);
             }
             // "limit": n_predict or the slot's context ran out mid-translation
             if (json.has("stop_type") && "limit".equals(json.get("stop_type").getAsString())) {

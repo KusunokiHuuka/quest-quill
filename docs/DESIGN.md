@@ -208,7 +208,12 @@ their Maven repositories). Client-only mod; `core` is shipped inside the mod jar
   Pressed when everything is cached: just shows the chapter translated. The overlay shows
   "翻訳中 x/y (Shift+G で中止)".
 - `Ctrl+G` (Phase 4): the open quest again with `force`, replacing its cache entries (official and
-  override fields are left alone). Useful after switching models or when a line came out wrong.
+  override fields are left alone), for a line that came out wrong. The same prompt at temperature 0
+  gives the same text (29 of 30 lines), so a line that has a translation is asked at 0.3, then 0.5,
+  then 0.7, until the answer is none of those turned down this session (`LineTranslator.another`):
+  51 of 66 real ATM10 lines changed, all with their styling; short names mostly stay. A
+  translation with its styling is never replaced by one without. Nothing new: the old one stays
+  and the overlay says so.
 - Key matching uses the modifier bits of the key event, not the keyboard state, with
   NeoForge's `KeyModifier` on the mappings (`Ctrl` is `Cmd` on macOS), so all three are rebindable
   in the controls screen.
@@ -308,8 +313,15 @@ Each quest object has a display state, kept in memory per game session:
 - When a result arrives, on the main thread (at most once per tick): `clearCachedData()` on the
   quest, then `refreshViewQuestPanel()` / `refreshQuestPanel()`. Chapter batches refresh per quest.
 - Small overlay at the bottom of the quest book (z 2500, above FTB's 2000 + tooltips): "翻訳中
-  3/12", notices ("open a quest first", "edit mode"), errors ("cannot reach the server at …",
-  10 s). On the first failure of a quest the rest of its queued lines are cancelled.
+  3/12", notices ("open a quest first", "edit mode"). On the first failure of a quest the rest of
+  its queued lines are cancelled.
+- Errors say what to do, not only what happened: core sorts failures into `engine/Problem` (disk
+  full, download, blocked by the system, out of memory as read from llama-server's log, own server
+  not reachable, ...), each with its message `questquill.problem.<name>`; the exception's own
+  message only goes to the log, or on screen for `OTHER`. An error stays for 30 s from when it is
+  first drawn (it may come while the book is closed) or until the next try.
+- Lines the model could not translate are counted: "finished ... (3 lines stay in the original)"
+  after `Shift+G`, and a notice after `G`.
 - G on a quest the server could not translate retries the missing lines.
 - Overrides (Phase 4): `config/questquill/overrides/<locale>.snbt`, in FTB Quests' own lang
   format, so entries can be copied from `config/ftbquests/quests/lang/en_us.snbt` and translated.
@@ -561,9 +573,11 @@ translation, screenshots again, presses `G` again, and writes what the book show
   from the copy.
 - `options.txt` (`lang:`), `config/questquill-client.toml` in `run/devtest` select the case.
 - Properties: `-Pdevtest.quests=<hex ids>`, `-Pdevtest.count=3`, `-Pdevtest.label=<name>`,
-  `-Pdevtest.script=quests|p4|config|guide|wrap` (`wrap`: Japanese text with English names through
+  `-Pdevtest.script=quests|p4|again|config|guide|wrap` (`wrap`: Japanese text with English names through
   `Font.split` at many widths, at the title screen; `p4`: writes an override for the first quest, then
   `Ctrl+G`, `Shift+G` on the smallest chapter, again, and `Shift+G` start/stop on the biggest;
+  `again`: `Ctrl+G` twice must change the text, then a server that is not there must be explained;
+  give it a quest the pack has no translation for;
   `guide`: `G`, `G`, `Shift+G` in a guide, `-Pdevtest.guide=<id>` (default the test guide
   `questquill:devtest`), with `-Pdevtest.page=<page id>` one more page instead of `Shift+G`, for
   big guides; PASS/FAIL lines in the report),

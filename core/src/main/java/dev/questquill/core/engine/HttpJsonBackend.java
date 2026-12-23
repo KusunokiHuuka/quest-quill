@@ -6,8 +6,10 @@ import com.google.gson.JsonParser;
 
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.net.http.HttpConnectTimeoutException;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
@@ -47,21 +49,24 @@ abstract class HttpJsonBackend implements TranslationBackend {
                 .handle((resp, err) -> {
                     if (err != null) {
                         Throwable cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
-                        throw new BackendException(name() + ": cannot reach " + req.uri() + " (" + cause + ")", cause);
+                        boolean slow = cause instanceof HttpTimeoutException && !(cause instanceof HttpConnectTimeoutException);
+                        throw new BackendException(slow ? Problem.TIMEOUT : Problem.CONNECT, name()
+                                + (slow ? ": no answer from " : ": cannot reach ") + req.uri() + " (" + cause + ")", cause, baseUri.toString());
                     }
                     if (resp.statusCode() == 400 && resp.body().contains("exceed_context_size_error")) {
                         // llama-server: this one text is too long; the server is fine
                         throw new OutputTruncatedException(name() + ": prompt too long: " + abbreviate(resp.body()));
                     }
                     if (resp.statusCode() / 100 != 2) {
-                        throw new BackendException(name() + ": HTTP " + resp.statusCode() + " from " + req.uri()
-                                + ": " + abbreviate(resp.body()));
+                        throw new BackendException(resp.statusCode() == 503 ? Problem.LOADING : Problem.SERVER_ERROR,
+                                name() + ": HTTP " + resp.statusCode() + " from " + req.uri() + ": " + abbreviate(resp.body()),
+                                null, resp.statusCode());
                     }
                     try {
                         JsonElement json = JsonParser.parseString(resp.body());
                         return json.getAsJsonObject();
                     } catch (RuntimeException e) {
-                        throw new BackendException(name() + ": bad response: " + abbreviate(resp.body()), e);
+                        throw new BackendException(Problem.BAD_RESPONSE, name() + ": bad response: " + abbreviate(resp.body()), e);
                     }
                 });
     }

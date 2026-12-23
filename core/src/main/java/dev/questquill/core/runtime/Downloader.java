@@ -7,6 +7,7 @@ import java.io.OutputStream;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -90,11 +91,16 @@ public final class Downloader {
                 if (cancelled.getAsBoolean()) {
                     throw e;
                 }
-                sleep(Math.min(8000, 1000L << attempt));
+                if (attempt < ATTEMPTS) {
+                    sleep(Math.min(8000, 1000L << attempt));
+                }
             }
         }
-        if (last != null) {
+        if (last instanceof FileSystemException) {
             throw last;
+        }
+        if (last != null) {
+            throw new DownloadException(last);
         }
         try {
             Files.move(part, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
@@ -235,6 +241,13 @@ public final class Downloader {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new InterruptedIOException("interrupted");
+        }
+    }
+
+    /** Not downloaded after every attempt; what arrived is kept, and the next download goes on from there. */
+    public static final class DownloadException extends IOException {
+        public DownloadException(IOException cause) {
+            super(cause.getMessage() != null ? cause.getMessage() : cause.toString(), cause);
         }
     }
 

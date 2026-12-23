@@ -46,7 +46,7 @@ public final class OpenAiChatBackend extends HttpJsonBackend {
             } catch (OutputTruncatedException e) {
                 throw e;
             } catch (RuntimeException e) {
-                throw new BackendException(name() + ": unexpected response: " + abbreviate(json.toString()), e);
+                throw new BackendException(Problem.BAD_RESPONSE, name() + ": unexpected response: " + abbreviate(json.toString()), e);
             }
         });
     }
