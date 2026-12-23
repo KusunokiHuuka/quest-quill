@@ -229,15 +229,7 @@ public final class TranslatorService {
                 backend = b.backend;
             } else {
                 if (b != null) {
-                    b.scheduler.close();
-                    // stopping a server waits for the process: never on the render thread. The
-                    // managed one marks itself as stopping right away, so the new server waits
-                    TranslationBackend old = b.backend;
-                    if (old instanceof ManagedServerBackend managed) {
-                        managed.closeAsync(stopper);
-                    } else {
-                        io.execute(() -> closeBackend(old));
-                    }
+                    retire(b);
                 }
                 scheduler = new TranslationScheduler(engine.maxConcurrent());
                 backend = createBackend(engine, langs.targetLang());
@@ -246,6 +238,33 @@ public final class TranslatorService {
             Built nb = new Built(backendKey, scheduler, backend, settings, others, spec, new QuestTextTranslator(lines));
             built = nb;
             return nb.quests;
+        }
+    }
+
+    /**
+     * The settings changed: stops the engine if they no longer use it, also in the middle of its
+     * download, instead of when the next text is looked up. What was downloaded stays, so
+     * changing back goes on from there.
+     *
+     * @param enabled the mod still translates at all
+     */
+    public synchronized void releaseUnused(boolean enabled) {
+        Built b = built;
+        if (b != null && !(enabled && b.backendKey.equals(backendKey(config.engine(), b.settings.targetLang())))) {
+            built = null;
+            retire(b);
+        }
+    }
+
+    private void retire(Built b) {
+        b.scheduler.close();
+        // stopping a server waits for the process: never on the render thread. The managed one
+        // marks itself as stopping right away, so the new server waits
+        TranslationBackend old = b.backend;
+        if (old instanceof ManagedServerBackend managed) {
+            managed.closeAsync(stopper);
+        } else {
+            io.execute(() -> closeBackend(old));
         }
     }
 

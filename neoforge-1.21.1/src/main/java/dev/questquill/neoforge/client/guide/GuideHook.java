@@ -1,5 +1,6 @@
 package dev.questquill.neoforge.client.guide;
 
+import com.mojang.logging.LogUtils;
 import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
 import dev.questquill.core.display.DisplayState;
@@ -14,7 +15,9 @@ import guideme.compiler.PageCompiler;
 import guideme.compiler.ParsedGuidePage;
 import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.Nullable;
+import org.slf4j.Logger;
 
+import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
@@ -33,12 +36,15 @@ import java.util.concurrent.ConcurrentHashMap;
  * in-memory cache; translating is started by the translate key ({@link GuideController}).
  */
 public final class GuideHook {
+    private static final Logger LOG = LogUtils.getLogger();
     /** Display state per page, and per guide for its navigation titles. */
     private static final Map<String, DisplayState> STATES = new ConcurrentHashMap<>();
     private static final Map<String, Memo> MEMO = new ConcurrentHashMap<>();
     private static final ThreadLocal<Boolean> BYPASS = ThreadLocal.withInitial(() -> false);
     private static volatile int generation;
     private static volatile TranslatorService service;
+    /** This GuideME lacks something used here: guides are shown as written until the game restarts. */
+    private static volatile boolean broken;
 
     private GuideHook() {
     }
@@ -71,7 +77,13 @@ public final class GuideHook {
         if (m != null && m.generation == gen && m.original == original) {
             return m.result;
         }
-        ParsedGuidePage result = translated(original, langs);
+        ParsedGuidePage result;
+        try {
+            result = translated(original, langs);
+        } catch (LinkageError e) {
+            giveUp(e);
+            return original;
+        }
         MEMO.put(key, new Memo(gen, original, result));
         return result;
     }
@@ -86,12 +98,25 @@ public final class GuideHook {
         }
         List<ParsedGuidePage> out = new ArrayList<>(pages.size());
         boolean any = false;
-        for (ParsedGuidePage p : pages) {
-            ParsedGuidePage t = state(pageKey(guideId, p.getId())) == DisplayState.ORIGINAL ? p : withTranslatedTitle(p);
-            any |= t != p;
-            out.add(t);
+        try {
+            for (ParsedGuidePage p : pages) {
+                ParsedGuidePage t = state(pageKey(guideId, p.getId())) == DisplayState.ORIGINAL ? p : withTranslatedTitle(p);
+                any |= t != p;
+                out.add(t);
+            }
+        } catch (LinkageError e) {
+            giveUp(e);
+            return pages;
         }
         return any ? out : pages;
+    }
+
+    /** GuideME runs this inside its page loading: a missing method must not take the game down. */
+    private static void giveUp(LinkageError e) {
+        if (!broken) {
+            broken = true;
+            LOG.error("This GuideME version does not fit Quest Quill: guides are shown as written", e);
+        }
     }
 
     // ---- shared with the controller ----
@@ -149,7 +174,7 @@ public final class GuideHook {
     // ---- building ----
 
     private static boolean active() {
-        return TranslateConfig.SPEC.isLoaded() && TranslateConfig.ENABLED.get() && service != null;
+        return TranslateConfig.SPEC.isLoaded() && TranslateConfig.ENABLED.get() && service != null && !broken;
     }
 
     @Nullable
@@ -220,7 +245,26 @@ public final class GuideHook {
         if (title.isEmpty()) {
             return fm;
         }
-        return new Frontmatter(new FrontmatterNavigation(title, nav.parent(), nav.position(), nav.iconItemId(),
-                nav.iconComponents(), nav.maxDepth()), fm.additionalProperties());
+        try {
+            return new Frontmatter(withTitle(nav, title), fm.additionalProperties());
+        } catch (ReflectiveOperationException e) {
+            LOG.warn("Could not translate the guide title {}", nav.title(), e);
+            return fm;
+        }
+    }
+
+    /**
+     * {@code nav} with another title. Copies whatever parts the record has in this GuideME: 21.1.21
+     * added one ({@code maxDepth}), and naming it would crash on every version before.
+     */
+    private static FrontmatterNavigation withTitle(FrontmatterNavigation nav, String title) throws ReflectiveOperationException {
+        RecordComponent[] parts = FrontmatterNavigation.class.getRecordComponents();
+        Class<?>[] types = new Class<?>[parts.length];
+        Object[] values = new Object[parts.length];
+        for (int i = 0; i < parts.length; i++) {
+            types[i] = parts[i].getType();
+            values[i] = parts[i].getName().equals("title") ? title : parts[i].getAccessor().invoke(nav);
+        }
+        return FrontmatterNavigation.class.getConstructor(types).newInstance(values);
     }
 }

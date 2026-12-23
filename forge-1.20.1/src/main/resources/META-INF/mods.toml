@@ -30,7 +30,7 @@ side = "CLIENT"
 [[dependencies.questquill]]
 modId = "ftbquests"
 mandatory = false
-versionRange = "[2001.4.0,)"
+versionRange = "[${ftbquests_min_version},)"
 ordering = "AFTER"
 side = "CLIENT"
 

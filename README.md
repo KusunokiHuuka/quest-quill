@@ -43,8 +43,8 @@ FTB Quests のクエストと、GuideME のガイドブック（Applied Energist
 
 - **Minecraft / Mod ローダー**: Minecraft 1.21.1 / NeoForge 21.1 以上、または Minecraft 1.20.1 / Forge 47.1 以上
 - **対象 Mod**（どちらか片方でも両方でも可、どちらも任意）:
-  - 1.21.1: FTB Quests 2101.1 以上、GuideME 21.1 系
-  - 1.20.1: FTB Quests 2001.4 以上、GuideME 20.1 系
+  - 1.21.1: FTB Quests 2101.1.13 以上、GuideME 21.1.1 以上（21.1 系）
+  - 1.20.1: FTB Quests 2001.4 以上、GuideME 20.1.3 以上（20.1 系）
 - **1.20.1 のクエストについて**: クエストの文章を言語ファイルに置くパック（Project Infinity など）では、パックの訳がある行はそのまま表示し、ない行だけを機械翻訳します。FTB Quests 2001 系は原文の言語を記録しないため、原文は英語として扱います
 - **自動ダウンロード対応 OS**: Windows（x64 / ARM64）、Linux（x64 / ARM64）、macOS（Apple Silicon）
 - **モデルと容量目安**: `0.8B`（約 0.6 GB）/ `2B`（約 1.8 GB・既定）/ `8B`（約 5.3 GB）から選択。既定の `2B` で VRAM 約 1.9 GB を使用します

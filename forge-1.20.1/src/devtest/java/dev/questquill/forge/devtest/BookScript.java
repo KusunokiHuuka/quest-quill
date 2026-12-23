@@ -27,7 +27,8 @@ import java.util.Set;
  * The {@code book} devtest script: Shift+G on a chapter that is done offers the remaining ones;
  * they go on while a quest is read (without scrolling it back) and while the book is closed (the
  * progress is on the game screen), Shift+G stops them, another model keeps the text shown, and the
- * end is told outside the book.
+ * end is told outside the book. Edit mode in the middle of a batch stops
+ * it, and turning the mod off stops the engine.
  */
 final class BookScript {
     private static Chapter chapter;
@@ -158,10 +159,49 @@ final class BookScript {
                 t.check("both chapters are done", left(t, chapter).stream().noneMatch(lastTwo::contains));
                 t.check("the end is told outside the book", toastShown(mc));
                 DevTest.shot(mc, t.label + "-book-6-finished");
-                t.finish(mc);
+                // edit mode in the middle: the chapters not reached must not count as translated
+                lastTwo = left(t, chapter).stream().sorted(Comparator.comparingInt(c -> c.getQuests().size())).limit(2).toList();
+                call(t.controller, "translateChapters", lastTwo.stream().map(c -> c.id).toList());
+                file.selfTeamData.setCanEdit(mc.player, true);
+                t.check("two more chapters started, then edit mode", t.ui.batchRunning(book) && file.canEdit());
+                t.waited = 0;
+                next(t, 5);
             }
+            case 17 -> {
+                if (!t.ui.batchRunning(book) || t.waited++ > 20 * 300) {
+                    next(t, 10);
+                }
+            }
+            case 18 -> {
+                file.selfTeamData.setCanEdit(mc.player, false);
+                String notice = ((Component) field(TranslateUi.class, "notice", t.ui)).getString();
+                t.report.add("notice: " + notice);
+                t.check("edit mode stops the batch and says so",
+                        notice.equals(Component.translatable("questquill.msg.book_cancelled").getString()));
+                t.check("the second chapter was not translated", left(t, chapter).contains(lastTwo.get(1)));
+                t.check("the engine is there", t.ui.service().managed() != null);
+                TranslateConfig.ENABLED.set(false);
+                applySettings(mc);
+                next(t, 60);
+            }
+            case 19 -> {
+                t.check("turning the mod off stops the engine", t.ui.service().managed() == null);
+                TranslateConfig.ENABLED.set(true);
+                applySettings(mc);
+                next(t, 40);
+            }
+            case 20 -> t.finish(mc);
             default -> throw new IllegalStateException();
         }
+    }
+
+    /** Saves and applies changed values as closing the settings screen does: Forge does not report the game's own saves. */
+    private static void applySettings(Minecraft mc) {
+        TranslateConfig.SPEC.save();
+        var mod = net.minecraftforge.fml.ModList.get().getModContainerById("questquill").orElseThrow();
+        var screen = mod.getCustomExtension(net.minecraftforge.client.ConfigScreenHandler.ConfigScreenFactory.class)
+                .orElseThrow().screenFunction().apply(mc, mc.screen);
+        ((Runnable) field(screen.getClass(), "onSaved", screen)).run();
     }
 
     /** Without the styles: a rainbow colour changes by itself. */

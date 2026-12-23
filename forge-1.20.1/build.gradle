@@ -96,16 +96,17 @@ dependencies {
     modCompileOnly("org.appliedenergistics:guideme:${forge_guideme_version}") { transitive = false }
 
     // Only for running in dev. -Pdevtest.without=ftbquests,guideme leaves a book mod out
-    // (both are optional: the mod must start without them).
+    // (both are optional: the mod must start without them). -Pdevtest.ftbquests=<version>, ftblibrary
+    // and guideme run another version than the one the mod is compiled against.
     def without = (findProperty('devtest.without') ?: '').split(',')*.trim()
     if (!without.contains('ftbquests')) {
-        modRuntimeOnly("dev.ftb.mods:ftb-quests-forge:${forge_ftbquests_version}") { transitive = false }
-        modRuntimeOnly("dev.ftb.mods:ftb-library-forge:${forge_ftblibrary_version}") { transitive = false }
+        modRuntimeOnly("dev.ftb.mods:ftb-quests-forge:${findProperty('devtest.ftbquests') ?: forge_ftbquests_version}") { transitive = false }
+        modRuntimeOnly("dev.ftb.mods:ftb-library-forge:${findProperty('devtest.ftblibrary') ?: forge_ftblibrary_version}") { transitive = false }
         modRuntimeOnly("dev.ftb.mods:ftb-teams-forge:${forge_ftbteams_version}") { transitive = false }
         modRuntimeOnly("dev.architectury:architectury-forge:${forge_architectury_version}") { transitive = false }
     }
     if (!without.contains('guideme')) {
-        modRuntimeOnly("org.appliedenergistics:guideme:${forge_guideme_version}") { transitive = false }
+        modRuntimeOnly("org.appliedenergistics:guideme:${findProperty('devtest.guideme') ?: forge_guideme_version}") { transitive = false }
     }
 }
 
@@ -119,6 +120,7 @@ processResources {
     def props = [
             mod_version      : project.version,
             minecraft_version: forge_minecraft_version,
+            ftbquests_min_version: forge_ftbquests_min_version,
     ]
     inputs.properties props
     filesMatching('META-INF/mods.toml') {
@@ -158,4 +160,34 @@ jar {
                 'MixinConfigs': 'questquill.mixins.json',
         )
     }
+}
+
+// The jar must fit the oldest mod versions it accepts and the ones it was tested with: a method an
+// old version lacks compiles fine and crashes the game. Part of "gradlew check".
+configurations {
+    compatCheck
+}
+dependencies {
+    compatCheck project(':compat')
+}
+def compatVersions = [
+        oldest: [forge_ftbquests_min_version, forge_ftblibrary_min_version, forge_guideme_min_version],
+        newest: [forge_ftbquests_version, forge_ftblibrary_version, forge_guideme_version],
+]
+compatVersions.each { name, v ->
+    def jars = configurations.detachedConfiguration(
+            dependencies.create("dev.ftb.mods:ftb-quests-forge:${v[0]}@jar"),
+            dependencies.create("dev.ftb.mods:ftb-library-forge:${v[1]}@jar"),
+            dependencies.create("org.appliedenergistics:guideme:${v[2]}@jar"))
+    def modJar = tasks.named('reobfJar').flatMap { it.archiveFile }
+    def check = tasks.register("compat${name.capitalize()}", JavaExec) {
+        group = 'verification'
+        description = "Checks the mod jar against the $name supported FTB Quests and GuideME."
+        classpath = configurations.compatCheck
+        mainClass = 'dev.questquill.compat.CompatCheck'
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+        inputs.files(modJar, jars)
+        argumentProviders.add({ [modJar.get().asFile.path, 'dev/ftb/,guideme/'] + jars.files*.path } as CommandLineArgumentProvider)
+    }
+    tasks.named('check') { dependsOn check }
 }

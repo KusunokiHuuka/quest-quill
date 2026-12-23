@@ -52,6 +52,7 @@ public final class ClientInit {
                 return;
             }
             ui.resetProgress();
+            service.releaseUnused(TranslateConfig.ENABLED.get());
             onConfigChanged.forEach(Runnable::run);
         };
 
@@ -111,9 +112,9 @@ public final class ClientInit {
                 onResourcesReloaded.add(guides.onResourcesReloaded());
             } else {
                 LoggerFactory.getLogger(ClientInit.class).warn(
-                        "GuideME {} is not a version Quest Quill supports ({}x): guides are not translated",
+                        "GuideME {} is not a version Quest Quill supports ({}): guides are not translated",
                         ModList.get().getModContainerById("guideme").map(c -> c.getModInfo().getVersion().toString()).orElse("?"),
-                        QuillMixinPlugin.GUIDEME_SERIES);
+                        QuillMixinPlugin.GUIDEME_RANGE);
             }
         }
 
