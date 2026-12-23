@@ -3,6 +3,9 @@ package dev.questquill.neoforge.mixin;
 import net.neoforged.fml.loading.LoadingModList;
 import net.neoforged.fml.loading.moddiscovery.ModFileInfo;
 import net.neoforged.neoforgespi.language.IModInfo;
+import org.apache.maven.artifact.versioning.ArtifactVersion;
+import org.apache.maven.artifact.versioning.InvalidVersionSpecificationException;
+import org.apache.maven.artifact.versioning.VersionRange;
 import org.objectweb.asm.tree.ClassNode;
 import org.spongepowered.asm.mixin.extensibility.IMixinConfigPlugin;
 import org.spongepowered.asm.mixin.extensibility.IMixinInfo;
@@ -17,8 +20,8 @@ import java.util.Set;
  * the game still starts.
  */
 public final class QuillMixinPlugin implements IMixinConfigPlugin {
-    /** GuideME versions the guide mixins were written against. */
-    public static final String GUIDEME_SERIES = "21.1.";
+    /** GuideME versions the guide mixins work with; older ones lack page languages. See gradle.properties. */
+    public static final String GUIDEME_RANGE = "[21.1.1,21.2)";
 
     @Override
     public void onLoad(String mixinPackage) {
@@ -42,11 +45,15 @@ public final class QuillMixinPlugin implements IMixinConfigPlugin {
 
     /** GuideME is loaded in a version whose internals the guide mixins match. */
     public static boolean guideSupported() {
-        String v = version("guideme");
-        return v != null && v.startsWith(GUIDEME_SERIES);
+        ArtifactVersion v = version("guideme");
+        try {
+            return v != null && VersionRange.createFromVersionSpec(GUIDEME_RANGE).containsVersion(v);
+        } catch (InvalidVersionSpecificationException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
-    private static String version(String modId) {
+    private static ArtifactVersion version(String modId) {
         LoadingModList list = LoadingModList.get();
         ModFileInfo file = list == null ? null : list.getModFileById(modId);
         if (file == null) {
@@ -54,7 +61,7 @@ public final class QuillMixinPlugin implements IMixinConfigPlugin {
         }
         for (IModInfo mod : file.getMods()) {
             if (mod.getModId().equals(modId)) {
-                return mod.getVersion().toString();
+                return mod.getVersion();
             }
         }
         return null;

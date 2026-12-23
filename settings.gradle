@@ -13,6 +13,9 @@ include 'core'
 // bench: Phase 0 measurements against a real llama-server (not shipped)
 include 'bench'
 
+// compat: compares the finished jars with the oldest and newest supported FTB Quests and GuideME (not shipped)
+include 'compat'
+
 // One module per Minecraft version and loader.
 include 'neoforge-1.21.1'
 include 'forge-1.20.1'

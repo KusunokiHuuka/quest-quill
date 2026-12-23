@@ -51,6 +51,7 @@ neoforge-1.21.1/  Phase 2: mixins, keys, screen refresh, config. One such module
   client/         TranslateController + QuestTextHook: FTB Quests (only when it is loaded)
   client/guide/   GuideController + GuideHook + GuideMarkdown: GuideME (only when it is loaded)
   mixin/          per book mod; QuillMixinPlugin applies each set only when its mod is there
+compat/           compares the finished jars with the oldest and newest supported book mods (not shipped)
 ```
 
 ## Translation pipeline (core, Phase 1: done)
@@ -215,7 +216,8 @@ their Maven repositories). Client-only mod; `core` is shipped inside the mod jar
   would stop what runs.
 - Remaining chapters (0.4.0): one batch, sent chapter by chapter, since preparing the prompts of a
   whole book at once would freeze the game. `Shift+G` on any chapter stops it; asking again goes on
-  with what is left. A failure ends it (the overlay says why).
+  with what is left. A failure ends it (the overlay says why), and so does edit mode or another
+  language in the middle: the rest is not what was asked for.
 - `Ctrl+G` (Phase 4): the open quest again with `force`, replacing its cache entries (official and
   override fields are left alone), for a line that came out wrong. The same prompt at temperature 0
   gives the same text (29 of 30 lines), so a line that has a translation is asked at 0.3, then 0.5,
@@ -232,6 +234,14 @@ created when the mod is loaded (`FtbQuestsSupport`, `GuideSupport`), and their m
 applied then (`QuillMixinPlugin`), so the mod starts with either, both or neither (checked with
 `-Pdevtest.without=ftbquests,guideme`). What both share is in `TranslateUi`: the three keys, the
 overlay, the consent screen, loading the cache and sending lines with progress.
+
+**Versions of the book mods.** Compiled against one version, used with many: a method that an older
+one lacks compiles fine and crashes the game when it is reached (0.4.0 did, on FTB Quests before
+2101.1.13 and GuideME before 21.1.21). `gradle.properties` therefore names the oldest supported
+versions (`..._min_version`) next to the ones compiled against, and `gradlew check` compares the
+finished jars with both (`compat/`: every class, method, field and mixin target must exist). FTB
+Quests older than that is refused by the loader (`versionRange`); with an older GuideME only guides
+are off.
 
 ### Guide books (GuideME)
 
@@ -266,9 +276,12 @@ into an mdast tree and compiled to a document when a page is shown.
   guide's own translated pages are not used (GuideME only loads the game language's).
 - Not translated: text inside tag attributes (tooltips, recipe or scene annotations), and
   GuideME's search index, which keeps the original text.
-- GuideME's internals are hooked, so the mixins are only applied for the versions this was
-  written against (21.1.x, checked on 21.1.22); with another version guides are left alone and
-  the game still starts.
+- GuideME's internals are hooked, so the mixins are only applied for the versions they fit
+  (`QuillMixinPlugin.GUIDEME_RANGE`: 21.1.1 and later 21.1.x; the first release knew no page
+  languages); with another version guides are left alone and the game still starts. A page title is
+  replaced by copying the `FrontmatterNavigation` record with whatever parts it has: 21.1.21 added
+  one, and up to 0.4.0 naming it crashed the game on every GuideME before. A method missing all the
+  same (`LinkageError`) turns guide translation off instead of ending the game.
 - Checked in game (`-Pdevtest.script=guide`, a small test guide in `src/devtest/resources`):
   `G` translated the page with its emphasis, link, `<ItemLink/>`, inline code and table intact,
   and its sidebar title; `G` again showed the original; `Shift+G` translated all three pages and
@@ -317,6 +330,8 @@ Each quest object has a display state, kept in memory per game session:
 - With `true`, the cache file is loaded off-thread the first time the quest book opens. Until it is
   loaded, quests show the original text and refresh when it is ready. No model, server or glossary
   is started.
+- A changed setting stops an engine it no longer uses at once (`TranslatorService.releaseUnused`),
+  also in the middle of a download, which goes on from there if the setting is changed back.
 - Changing the setting resets every object to `DEFAULT` and clears the FTB cached text
   (`clearCachedData()` on the quest file) so the book redraws.
 - When a result arrives, on the main thread (at most once per tick): `clearCachedData()` on the
@@ -594,13 +609,14 @@ translation, screenshots again, presses `G` again, and writes what the book show
   `again`: `Ctrl+G` twice must change the text, then a server that is not there must be explained;
   give it a quest the pack has no translation for;
   `book`: the remaining chapters: asked, started, read and closed meanwhile, stopped, shown with
-  another model chosen, and two chapters to the end;
+  another model chosen, two chapters to the end, edit mode in the middle, and the mod turned off;
   `download`: the engine's download with the book closed (`-Pdevtest.home` without a runtime);
   `guide`: `G`, `G`, `Shift+G` in a guide, `-Pdevtest.guide=<id>` (default the test guide
   `questquill:devtest`), with `-Pdevtest.page=<page id>` one more page instead of `Shift+G`, for
   big guides; PASS/FAIL lines in the report),
   `-Pdevtest.without=ftbquests,guideme` (leave book mods out; without FTB Quests only startup and
   the settings screen are checked),
+  `-Pdevtest.ftbquests=<version>`, `ftblibrary`, `guideme` (run another version of the book mods),
   `-Pdevtest.home=<dir>` (cache, runtime and models, default `run/devtest-home`).
 - `MANAGED` mode (default) installs into `run/devtest-home`: the first run shows the consent screen
   (the test accepts it) and downloads. Hard-link an existing model into

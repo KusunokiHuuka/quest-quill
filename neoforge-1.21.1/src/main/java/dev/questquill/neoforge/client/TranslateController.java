@@ -379,19 +379,20 @@ public final class TranslateController {
                 translateChapters(ids);
             }
         };
-        if (first == null || checkReady(first, retry) == null || !ui.engineReady(retry)) {
+        Langs langs = first == null ? null : checkReady(first, retry);
+        if (langs == null || !ui.engineReady(retry)) {
             return;
         }
         int run = ui.startBatch(BOOK);
         notice(Component.translatable("questquill.msg.book_started", ids.size(), CHAPTER_KEY.getTranslatedKeyMessage()));
-        translateNext(ids, 0, 0, run);
+        translateNext(ids, 0, 0, langs, run);
     }
 
     /**
      * Chapter {@code i} of the list, then the ones after it. One at a time: preparing the prompts of
-     * a whole book at once would stop the game for a moment.
+     * a whole book at once would stop the game for a moment. {@code langs}: the languages it started with.
      */
-    private void translateNext(List<Long> ids, int i, int untranslated, int run) {
+    private void translateNext(List<Long> ids, int i, int untranslated, Langs langs, int run) {
         if (!ui.batchRunning(BOOK, run)) {
             return; // stopped, logged out or the config changed
         }
@@ -401,10 +402,14 @@ public final class TranslateController {
             return;
         }
         Chapter chapter = chapter(ids.get(i));
-        Langs langs = chapter == null ? null : QuestTextHook.activeLangs(chapter);
-        QuestTextTranslator qt = langs == null ? null : service.translator(langs);
-        if (qt == null) { // the chapter is gone: the quests were edited meanwhile
-            translateNext(ids, i + 1, untranslated, run);
+        if (chapter == null) { // gone: the quests were edited meanwhile
+            translateNext(ids, i + 1, untranslated, langs, run);
+            return;
+        }
+        QuestTextTranslator qt = langs.equals(QuestTextHook.activeLangs(chapter)) ? service.translator(langs) : null;
+        if (qt == null) { // edit mode or another language since: the rest is not what was asked for
+            ui.finishBatch(BOOK, run);
+            ui.finished(Component.translatable("questquill.msg.book_cancelled"));
             return;
         }
         showTranslated(chapter);
@@ -416,7 +421,7 @@ public final class TranslateController {
                         ui.finishBatch(BOOK, run); // the overlay says why
                         return;
                     }
-                    translateNext(ids, i + 1, untranslated + TranslateUi.untranslated(jobs, qt.lineTranslator()), run);
+                    translateNext(ids, i + 1, untranslated + TranslateUi.untranslated(jobs, qt.lineTranslator()), langs, run);
                 }));
     }
 

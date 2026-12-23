@@ -113,7 +113,7 @@ public final class TranslateConfig {
                 .defineEnum("mode", Mode.MANAGED);
         MODEL = b.comment(
                         "PLaMo 3 Translate size: 0.8b (0.6 GB, fastest), 2b (1.8 GB, default), 8b (5.3 GB, best).",
-                        "Part of the cache key, so translations made with one size are not shown for another.")
+                        "Translations are saved per size. A line not translated with this size yet shows another size's translation.")
                 .translation("questquill.configuration.model")
                 // not defineInList: its validator throws on a missing value (List.of().contains(null))
                 .define("model", "2b", o -> o instanceof String s && MODEL_SIZES.contains(s));
