@@ -2,6 +2,10 @@ package dev.questquill.core.service;
 
 import dev.questquill.core.glossary.GlossaryIndex;
 
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executor;
 import java.util.function.Supplier;
@@ -9,8 +13,8 @@ import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
- * The item/block/... name glossary for one {@link Spec}, built off the main thread the first time
- * a translation needs it and dropped when the game's resources change. Where the names come from
+ * The item/block/... name glossaries, one per {@link Spec}, built off the main thread the first time
+ * a translation needs them and dropped when the game's resources change. Where the names come from
  * (the game's language files) is the port's {@link Source}.
  */
 public final class GlossaryCache {
@@ -40,15 +44,13 @@ public final class GlossaryCache {
 
     private final Source source;
     private final Executor executor;
-    /** The built index with its spec, published together (one read gives a matching pair). */
-    private record Built(Spec spec, GlossaryIndex index) {
-    }
+    /** Enough for a guide with pages in two languages next to the quest book; the oldest goes. */
+    private static final int KEPT = 4;
 
-    private static final Built NONE = new Built(null, GlossaryIndex.empty());
-
-    private volatile Built built = NONE;
-    private Spec pendingSpec;
-    private CompletableFuture<GlossaryIndex> pending;
+    /** The built indexes, oldest first; replaced as a whole, never changed. */
+    private volatile Map<Spec, GlossaryIndex> built = Map.of();
+    /** Builds going on. */
+    private final Map<Spec, CompletableFuture<GlossaryIndex>> pending = new HashMap<>();
     private int epoch;
 
     public GlossaryCache(Source source, Executor executor) {
@@ -58,13 +60,13 @@ public final class GlossaryCache {
 
     /** The index for {@code spec} if it is built, else an empty one. Never blocks. */
     public GlossaryIndex current(Spec spec) {
-        Built b = built;
-        return spec.equals(b.spec()) ? b.index() : GlossaryIndex.empty();
+        GlossaryIndex index = built.get(spec);
+        return index != null ? index : GlossaryIndex.empty();
     }
 
     /** True while an index is being built. */
     public synchronized boolean building() {
-        return pending != null && !pending.isDone();
+        return !pending.isEmpty();
     }
 
     /**
@@ -72,40 +74,52 @@ public final class GlossaryCache {
      * completes exceptionally and is tried again on the next call. Call on the main thread.
      */
     public synchronized CompletableFuture<GlossaryIndex> prepare(Spec spec) {
-        Built b = built;
-        if (spec.equals(b.spec())) {
-            return CompletableFuture.completedFuture(b.index());
+        GlossaryIndex ready = built.get(spec);
+        if (ready != null) {
+            return CompletableFuture.completedFuture(ready);
         }
-        if (pending != null && spec.equals(pendingSpec)) {
-            return pending;
+        CompletableFuture<GlossaryIndex> running = pending.get(spec);
+        if (running != null) {
+            return running;
         }
         Supplier<GlossaryIndex> work = source.builder(spec);
         int myEpoch = epoch;
-        CompletableFuture<GlossaryIndex> f = CompletableFuture.supplyAsync(work, executor);
-        pendingSpec = spec;
-        pending = f;
-        f.whenComplete((index, err) -> {
+        CompletableFuture<GlossaryIndex> f = new CompletableFuture<>();
+        pending.put(spec, f);
+        CompletableFuture.supplyAsync(work, executor).whenComplete((index, err) -> {
             synchronized (this) {
-                if (epoch != myEpoch || pending != f) {
-                    return; // invalidated, or replaced by another spec
+                if (epoch == myEpoch) { // else invalidated meanwhile
+                    pending.remove(spec);
+                    if (index != null) {
+                        keep(spec, index);
+                    } else {
+                        LOG.log(Level.WARNING, "Could not build the name glossary", err);
+                    }
                 }
-                if (index != null) {
-                    built = new Built(spec, index);
-                } else {
-                    LOG.log(Level.WARNING, "Could not build the name glossary", err);
-                }
-                pending = null;
-                pendingSpec = null;
+            }
+            // after it is kept: whoever waited finds it with current()
+            if (err != null) {
+                f.completeExceptionally(err);
+            } else {
+                f.complete(index);
             }
         });
         return f;
     }
 
+    private void keep(Spec spec, GlossaryIndex index) {
+        Map<Spec, GlossaryIndex> next = new LinkedHashMap<>(built);
+        next.put(spec, index);
+        while (next.size() > KEPT) {
+            next.remove(next.keySet().iterator().next());
+        }
+        built = Collections.unmodifiableMap(next);
+    }
+
     /** Resources changed: build again on next use. */
     public synchronized void invalidate() {
         epoch++;
-        built = NONE;
-        pending = null;
-        pendingSpec = null;
+        built = Map.of();
+        pending.clear();
     }
 }

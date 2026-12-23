@@ -4,6 +4,7 @@ import dev.questquill.core.ftbq.SnbtLangReader;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -67,6 +68,7 @@ public final class Overrides {
     private volatile Loaded loaded = new Loaded(null, Map.of());
     private FileTime mtime;
     private String error;
+    private int errorLine;
 
     public Overrides(Path dir) {
         this.dir = dir;
@@ -86,6 +88,11 @@ public final class Overrides {
         return error;
     }
 
+    /** The line of the file {@link #lastError} is about, from 1; 0 when it is not about a line. */
+    public int errorLine() {
+        return errorLine;
+    }
+
     /** Reads the file for {@code locale} again if it (or the locale) changed. Main thread. */
     public synchronized Change refresh(String locale) {
         ensureReadme();
@@ -103,6 +110,7 @@ public final class Overrides {
         boolean had = !before.entries().isEmpty();
         this.mtime = t;
         this.error = null;
+        this.errorLine = 0;
         if (t == null) {
             loaded = new Loaded(locale, Map.of());
             return had ? Change.REMOVED : Change.UNCHANGED;
@@ -118,7 +126,9 @@ public final class Overrides {
             return Change.LOADED;
         } catch (IOException | RuntimeException e) {
             LOG.log(Level.WARNING, "Could not read " + f, e);
-            error = e.getMessage() != null ? e.getMessage() : e.toString();
+            error = e instanceof CharacterCodingException ? "not saved as UTF-8"
+                    : e.getMessage() != null ? e.getMessage() : e.toString();
+            errorLine = e instanceof SnbtLangReader.SyntaxException s ? s.line : 0;
             loaded = new Loaded(locale, Map.of());
             return Change.FAILED;
         }

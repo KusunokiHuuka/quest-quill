@@ -4,12 +4,15 @@ import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
@@ -29,6 +32,7 @@ import java.util.stream.Stream;
  */
 public final class RuntimeInstaller {
     private static final String MARKER = "install.properties";
+    private static final Duration LEFTOVER_AGE = Duration.ofHours(1);
 
     /** What the installer is doing, for a progress display. */
     public interface Listener {
@@ -128,6 +132,7 @@ public final class RuntimeInstaller {
                     (d, t) -> listener.step(Step.DOWNLOADING, a.fileName(), d, t), cancelled);
         }
         Path dir = runtimeDir(spec);
+        deleteLeftovers(dir.getParent(), spec.id() + ".tmp-");
         Path tmp = dir.resolveSibling(spec.id() + ".tmp-" + UUID.randomUUID().toString().substring(0, 8));
         try {
             for (Artifact a : spec.archives()) {
@@ -204,6 +209,23 @@ public final class RuntimeInstaller {
     private static String archiveHashes(RuntimeCatalog.RuntimeSpec spec) {
         List<String> h = spec.archives().stream().map(Artifact::sha256).toList();
         return h.stream().collect(Collectors.joining(","));
+    }
+
+    /** Temporary folders of installs that were cut short; a fresh one may be another game's. */
+    private static void deleteLeftovers(Path parent, String prefix) {
+        if (!Files.isDirectory(parent)) {
+            return;
+        }
+        long old = System.currentTimeMillis() - LEFTOVER_AGE.toMillis();
+        try (DirectoryStream<Path> s = Files.newDirectoryStream(parent, prefix + "*")) {
+            for (Path p : s) {
+                if (Files.getLastModifiedTime(p).toMillis() < old) {
+                    deleteTree(p);
+                }
+            }
+        } catch (IOException | DirectoryIteratorException e) {
+            // still in use: next time
+        }
     }
 
     static void deleteTree(Path root) throws IOException {

@@ -79,4 +79,11 @@ class JsonLineTest {
         String out = l.rebuildFromOutput("<x> & <1>y</1>", true);
         assertTrue(out.contains("<x> & "), out);
     }
+
+    @Test
+    void lineBreaksAreKept() throws MarkupException {
+        JsonLine l = JsonLine.parse(JsonParser.parseString("[\"First part.\\n\\nSecond part.\"]"), S);
+        assertEquals("First part.<1/>Second part.", l.source());
+        assertSameRendering("[\"最初。\\n\\n次。\"]", l.rebuildFromOutput("最初。<1/>次。", true));
+    }
 }

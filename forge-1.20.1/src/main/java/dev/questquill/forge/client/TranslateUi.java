@@ -362,7 +362,7 @@ public final class TranslateUi {
     }
 
     public static boolean anyMissing(List<Job> jobs, LineTranslator lines) {
-        return jobs.stream().anyMatch(j -> j.lines().stream().anyMatch(l -> lines.cached(l).isEmpty()));
+        return jobs.stream().anyMatch(j -> j.lines().stream().anyMatch(lines::missing));
     }
 
     // ---- sending ----

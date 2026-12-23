@@ -1,6 +1,10 @@
 package dev.questquill.core.schedule;
 
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -25,18 +29,39 @@ public final class TranslationScheduler implements AutoCloseable {
         BATCH
     }
 
+    /**
+     * Who wants a piece of work, shared by its requests (first try, retries). Others can join it
+     * ({@link #join}): it then runs at the highest priority asked for, and is cancelled only when
+     * every group that wanted it is.
+     */
+    public static final class Tag {
+        private Priority priority;
+        private final Set<Object> groups = new HashSet<>();
+
+        public Tag(Priority priority, Object group) {
+            this.priority = priority;
+            groups.add(group);
+        }
+    }
+
     private final class Job<T> implements Comparable<Job<?>> {
         final Priority priority;
         final long seq;
-        final Object group;
+        final Tag tag;
         final Supplier<CompletableFuture<T>> task;
-        final CompletableFuture<T> result = new CompletableFuture<>();
+        final CompletableFuture<T> result;
 
-        Job(Priority priority, long seq, Object group, Supplier<CompletableFuture<T>> task) {
+        Job(Priority priority, Tag tag, Supplier<CompletableFuture<T>> task, CompletableFuture<T> result) {
             this.priority = priority;
-            this.seq = seq;
-            this.group = group;
+            this.seq = TranslationScheduler.this.seq.incrementAndGet();
+            this.tag = tag;
             this.task = task;
+            this.result = result;
+        }
+
+        /** The same work, last in line at another priority. */
+        Job<T> at(Priority p) {
+            return new Job<>(p, tag, task, result);
         }
 
         @Override
@@ -87,25 +112,60 @@ public final class TranslationScheduler implements AutoCloseable {
      * @param group tag for {@link #cancelGroup}, or null
      */
     public <T> CompletableFuture<T> submit(Priority priority, Object group, Supplier<CompletableFuture<T>> task) {
-        Job<T> job = new Job<>(priority, seq.incrementAndGet(), group, task);
-        if (closed) {
-            job.result.completeExceptionally(new CancellationException("scheduler closed"));
-            return job.result;
-        }
-        queue.add(job);
-        return job.result;
+        return submit(new Tag(priority, group), task);
     }
 
-    /** Cancels jobs of {@code group} that have not started. Running requests finish. */
-    public int cancelGroup(Object group) {
-        int n = 0;
-        for (Job<?> j : queue) {
-            if (Objects.equals(j.group, group) && queue.remove(j)) {
-                j.result.completeExceptionally(new CancellationException("cancelled"));
-                n++;
+    /** {@link #submit(Priority, Object, Supplier)} for work others may {@link #join}. */
+    public <T> CompletableFuture<T> submit(Tag tag, Supplier<CompletableFuture<T>> task) {
+        CompletableFuture<T> result = new CompletableFuture<>();
+        synchronized (tag) {
+            add(new Job<>(tag.priority, tag, task, result));
+        }
+        return result;
+    }
+
+    private void add(Job<?> job) {
+        queue.add(job);
+        if (closed && queue.remove(job)) { // closed before or while adding: nobody would take it
+            job.result.completeExceptionally(new CancellationException("scheduler closed"));
+        }
+    }
+
+    /**
+     * {@code group} wants the work of {@code tag} too. If it is more urgent, a request still in
+     * the queue moves up, and later ones go there at once.
+     */
+    public void join(Tag tag, Priority priority, Object group) {
+        synchronized (tag) {
+            tag.groups.add(group);
+            if (priority.compareTo(tag.priority) >= 0) {
+                return;
+            }
+            tag.priority = priority;
+            for (Job<?> j : queue) {
+                if (j.tag == tag && queue.remove(j)) {
+                    add(j.at(priority));
+                    return; // one request at a time
+                }
             }
         }
-        return n;
+    }
+
+    /**
+     * Cancels jobs of {@code group} that have not started, unless another group wants them too.
+     * Running requests finish.
+     */
+    public int cancelGroup(Object group) {
+        List<Job<?>> cancelled = new ArrayList<>();
+        for (Job<?> j : queue) {
+            synchronized (j.tag) {
+                if (j.tag.groups.remove(group) && j.tag.groups.isEmpty() && queue.remove(j)) {
+                    cancelled.add(j);
+                }
+            }
+        }
+        cancelled.forEach(j -> j.result.completeExceptionally(new CancellationException("cancelled")));
+        return cancelled.size();
     }
 
     /** Jobs waiting for a slot. */

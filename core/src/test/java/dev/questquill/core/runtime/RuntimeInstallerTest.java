@@ -92,4 +92,15 @@ class RuntimeInstallerTest {
         Path exe = installer.installRuntime(spec, (s, w, d, t) -> { }, () -> false);
         assertEquals("exe", Files.readString(exe));
     }
+
+    @Test
+    void oldLeftoversOfCutOffInstallsAreRemoved() throws IOException {
+        Path old = Files.createDirectories(home.resolve("runtime/bX-test.tmp-1"));
+        Files.writeString(old.resolve("ggml.dll"), "half");
+        Files.setLastModifiedTime(old, java.nio.file.attribute.FileTime.fromMillis(12345));
+        Path fresh = Files.createDirectories(home.resolve("runtime/bX-test.tmp-2"));
+        installer.installRuntime(spec, (s, w, d, t) -> { }, () -> false);
+        assertFalse(Files.exists(old));
+        assertTrue(Files.exists(fresh), "another game may be installing");
+    }
 }

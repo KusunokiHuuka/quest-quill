@@ -60,4 +60,40 @@ class TranslationSchedulerTest {
         order.add(name);
         return CompletableFuture.completedFuture(name);
     }
+
+    @Test
+    void joinedWorkMovesUpAndOutlivesTheFirstGroup() throws Exception {
+        try (TranslationScheduler s = new TranslationScheduler(1)) {
+            CompletableFuture<Void> gate = new CompletableFuture<>();
+            List<String> order = new CopyOnWriteArrayList<>();
+            s.submit(Priority.BATCH, null, () -> gate.thenApply(v -> "blocker"));
+            Thread.sleep(100);
+            TranslationScheduler.Tag shared = new TranslationScheduler.Tag(Priority.BATCH, "chapter");
+            CompletableFuture<String> b1 = s.submit(Priority.BATCH, "chapter", () -> record(order, "b1"));
+            CompletableFuture<String> b2 = s.submit(Priority.BATCH, "other", () -> record(order, "b2"));
+            CompletableFuture<String> mine = s.submit(shared, () -> record(order, "mine"));
+            s.join(shared, Priority.INTERACTIVE, "quest");
+            assertEquals(1, s.cancelGroup("chapter"), "only b1: the quest still wants the other");
+            gate.complete(null);
+            CompletableFuture.allOf(b2, mine).get(5, TimeUnit.SECONDS);
+            assertEquals(List.of("mine", "b2"), order);
+            assertThrows(CancellationException.class, () -> b1.get(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    void joinedWorkIsCancelledWithItsLastGroup() throws Exception {
+        try (TranslationScheduler s = new TranslationScheduler(1)) {
+            CompletableFuture<Void> gate = new CompletableFuture<>();
+            s.submit(Priority.BATCH, null, () -> gate.thenApply(v -> "blocker"));
+            Thread.sleep(100);
+            TranslationScheduler.Tag shared = new TranslationScheduler.Tag(Priority.INTERACTIVE, "quest");
+            CompletableFuture<String> f = s.submit(shared, () -> CompletableFuture.completedFuture("never"));
+            s.join(shared, Priority.BATCH, "chapter");
+            assertEquals(0, s.cancelGroup("quest"));
+            assertEquals(1, s.cancelGroup("chapter"));
+            gate.complete(null);
+            assertThrows(CancellationException.class, () -> f.get(5, TimeUnit.SECONDS));
+        }
+    }
 }

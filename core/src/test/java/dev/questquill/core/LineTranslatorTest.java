@@ -1,5 +1,6 @@
 package dev.questquill.core;
 
+import java.util.concurrent.CompletableFuture;
 import dev.questquill.core.LineTranslator.Outcome;
 import dev.questquill.core.LineTranslator.Result;
 import dev.questquill.core.cache.TranslationCache;
@@ -319,5 +320,46 @@ class LineTranslatorTest {
         LineTranslator on = translator(b, g, new TranslatorSettings("m", "en", "ja", null, TagSyntax.ANGLE, 1, false));
         assertEquals("&aかまど&r、&bチェスト&r、&cホッパー&r", run(on, "&aFurnace&r, &bChest&r and &cHopper&r").text());
         assertEquals(1, b.prompts.get(0).split("ホッパー|チェスト|かまど", -1).length - 1, "one glossary entry in the prompt");
+    }
+
+    @Test
+    void failedLineIsNotAskedAgainUnlessForced() throws Exception {
+        String line = "Turn &airon&r now";
+        boolean[] works = {false};
+        FakeBackend b = new FakeBackend(s -> works[0] ? s.replace("Turn ", "変える") : "");
+        LineTranslator t = translator(b);
+        assertTrue(t.missing(line));
+        assertEquals(Outcome.ORIGINAL, run(t, line).outcome());
+        assertFalse(t.missing(line), "its quest counts as done");
+        int calls = b.calls();
+        assertEquals(new Result(line, Outcome.ORIGINAL), run(t, line));
+        assertEquals(calls, b.calls());
+        works[0] = true;
+        assertEquals(Outcome.TRANSLATED, run(t, line, true).outcome());
+        assertEquals(Outcome.CACHED, run(t, line).outcome());
+    }
+
+    @Test
+    void backendErrorIsNotAFailedLine() throws Exception {
+        LineTranslator t = translator(FakeBackend.identity().down());
+        assertThrows(ExecutionException.class, () -> run(t, "Turn it on"));
+        assertTrue(t.missing("Turn it on"));
+    }
+
+    @Test
+    void openedQuestKeepsItsLineWhenTheChapterIsCancelled() throws Exception {
+        LineTranslator t = translator(new FakeBackend(s -> "訳"));
+        CompletableFuture<Void> gate = new CompletableFuture<>();
+        for (int i = 0; i < 2; i++) { // both slots busy
+            scheduler.submit(Priority.INTERACTIVE, null, () -> gate.thenApply(v -> "x"));
+        }
+        CompletableFuture<Result> batch = t.translate("Mine some iron", null, Priority.BATCH, "chapter", false);
+        CompletableFuture<Result> alone = t.translate("Mine some gold", null, Priority.BATCH, "chapter", false);
+        CompletableFuture<Result> opened = t.translate("Mine some iron", null, Priority.INTERACTIVE, "quest", false);
+        assertEquals(1, scheduler.cancelGroup("chapter"));
+        gate.complete(null);
+        assertEquals("訳", opened.get(5, TimeUnit.SECONDS).text());
+        assertEquals("訳", batch.get(5, TimeUnit.SECONDS).text());
+        assertTrue(alone.isCompletedExceptionally());
     }
 }

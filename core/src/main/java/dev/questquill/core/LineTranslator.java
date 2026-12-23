@@ -16,6 +16,7 @@ import dev.questquill.core.prompt.Languages;
 import dev.questquill.core.prompt.PfmlPrompt;
 import dev.questquill.core.schedule.TranslationScheduler;
 import dev.questquill.core.schedule.TranslationScheduler.Priority;
+import dev.questquill.core.schedule.TranslationScheduler.Tag;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -36,7 +37,8 @@ import java.util.function.Supplier;
  *   <li>retry once with a little sampling, dropped styled tags tolerated;</li>
  *   <li>translate the text without styled tags; the line loses its inner styling
  *       ({@link Outcome#STRIPPED});</li>
- *   <li>keep the original line ({@link Outcome#ORIGINAL}), not cached, so it is retried next time.</li>
+ *   <li>keep the original line ({@link Outcome#ORIGINAL}), not cached, only remembered
+ *       as failed: tried again when forced, or after a restart.</li>
  * </ol>
  * A backend failure (server down) fails the future instead: that is not a translation result.
  * Output cut off at the token limit counts as a failed attempt, never as a translation.
@@ -69,7 +71,11 @@ public final class LineTranslator {
     private final Supplier<GlossaryIndex> glossary;
     private final TranslatorSettings settings;
     private final String fingerprint;
-    private final Map<String, CompletableFuture<Result>> inflight = new ConcurrentHashMap<>();
+    private final Map<String, Running> inflight = new ConcurrentHashMap<>();
+
+    /** A line being translated, and who wants it. */
+    private record Running(CompletableFuture<Result> result, Tag tag) {
+    }
 
     /** @param glossary supplies the current index; return {@link GlossaryIndex#empty()} until it is built */
     public LineTranslator(TranslationBackend backend, TranslationScheduler scheduler, TranslationCache cache,
@@ -99,6 +105,14 @@ public final class LineTranslator {
     }
 
     /**
+     * Translating {@code line} would call the model: not cached, and not known to fail (a line the
+     * model cannot do must not make its quest look unfinished forever).
+     */
+    public boolean missing(String line) {
+        return cached(line).isEmpty() && !cache.isFailed(CacheKey.of(fingerprint, line));
+    }
+
+    /**
      * @param context reference text for the model (quest title, neighbouring lines); may be null
      * @param force   ignore the cache and overwrite it with a new translation
      */
@@ -113,30 +127,36 @@ public final class LineTranslator {
             if (hit.isPresent()) {
                 return CompletableFuture.completedFuture(new Result(hit.get().value(), Outcome.CACHED));
             }
+            if (cache.isFailed(key)) {
+                return CompletableFuture.completedFuture(new Result(line, Outcome.ORIGINAL));
+            }
         }
         CompletableFuture<Result> mine = new CompletableFuture<>();
-        CompletableFuture<Result> running = inflight.putIfAbsent(key, mine);
+        Running entry = new Running(mine, new Tag(priority, group));
+        Running running = inflight.putIfAbsent(key, entry);
         if (running != null) {
-            return running;
+            // a chapter's line the player now opened: ahead of the rest, and kept if the chapter stops
+            scheduler.join(running.tag(), priority, group);
+            return running.result();
         }
         if (!force) {
             // the same line may have finished between the cache lookup above and putIfAbsent
             Optional<TranslationCache.Entry> hit = cache.get(key);
             if (hit.isPresent()) {
-                inflight.remove(key, mine);
+                inflight.remove(key, entry);
                 mine.complete(new Result(hit.get().value(), Outcome.CACHED));
                 return mine;
             }
         }
         CompletableFuture<Result> work;
         try {
-            work = run(p.marked(), line, context, priority, group);
+            work = run(p.marked(), line, context, entry.tag());
         } catch (RuntimeException e) {
             work = CompletableFuture.failedFuture(e);
         }
         work.whenComplete((r, err) -> {
             if (err != null) {
-                inflight.remove(key, mine);
+                inflight.remove(key, entry);
                 mine.completeExceptionally(err);
                 return;
             }
@@ -145,8 +165,10 @@ public final class LineTranslator {
                 cache.put(key, r.text(), TranslationCache.Quality.OK);
             } else if (r.outcome() == Outcome.STRIPPED) {
                 cache.put(key, r.text(), TranslationCache.Quality.STRIPPED);
+            } else if (r.outcome() == Outcome.ORIGINAL) {
+                cache.markFailed(key);
             }
-            inflight.remove(key, mine);
+            inflight.remove(key, entry);
             mine.complete(r);
         });
         return mine;
@@ -227,7 +249,7 @@ public final class LineTranslator {
         return s.substring(a, b);
     }
 
-    private CompletableFuture<Result> run(MarkedLine marked, String line, String context, Priority priority, Object group) {
+    private CompletableFuture<Result> run(MarkedLine marked, String line, String context, Tag tag) {
         List<GlossaryEntry> terms = terms(marked);
         String sourceLang = promptSourceLang(marked.plainText());
         // names in their own tags, restored exactly afterwards (kept, or the official target name)
@@ -236,28 +258,28 @@ public final class LineTranslator {
         String prompt = prompt(names.source(), sourceLang, context, terms);
         int len = marked.source().length();
 
-        return call(prompt, len, 0, priority, group)
+        return call(prompt, len, 0, tag)
                 .thenCompose(out -> {
                     Optional<String> ok = names.restore(out, true, cjkTarget()).flatMap(o -> rebuild(marked, o, true));
                     if (ok.isPresent()) {
                         return done(ok.get(), Outcome.TRANSLATED);
                     }
-                    return call(prompt, len, RETRY_TEMPERATURE, priority, group).thenCompose(out2 -> {
+                    return call(prompt, len, RETRY_TEMPERATURE, tag).thenCompose(out2 -> {
                         Optional<String> ok2 = names.restore(out2, false, cjkTarget()).flatMap(o -> rebuild(marked, o, false));
                         if (ok2.isPresent()) {
                             return done(ok2.get(), Outcome.TRANSLATED);
                         }
                         if (!names.addsTags()) {
-                            return stripped(marked, line, sourceLang, context, terms, priority, group);
+                            return stripped(marked, line, sourceLang, context, terms, tag);
                         }
                         // the added name tags may be what got in the way: once more without them,
                         // styling kept (names that fill a whole styled run are still put back)
                         String plain = prompt(marked.source(), sourceLang, context, terms);
-                        return call(plain, len, 0, priority, group).thenCompose(out3 -> {
+                        return call(plain, len, 0, tag).thenCompose(out3 -> {
                             Optional<String> ok3 = names.restore(out3, false, cjkTarget()).flatMap(o -> rebuild(marked, o, false));
                             return ok3.isPresent()
                                     ? done(ok3.get(), Outcome.TRANSLATED)
-                                    : stripped(marked, line, sourceLang, context, terms, priority, group);
+                                    : stripped(marked, line, sourceLang, context, terms, tag);
                         });
                     });
                 });
@@ -265,12 +287,12 @@ public final class LineTranslator {
 
     /** Last resort: the text without its inner styling; the original line if even that fails. */
     private CompletableFuture<Result> stripped(MarkedLine marked, String line, String sourceLang, String context,
-                                               List<GlossaryEntry> terms, Priority priority, Object group) {
+                                               List<GlossaryEntry> terms, Tag tag) {
         if (marked.styledCount() == 0) {
             return done(line, Outcome.ORIGINAL);
         }
         String stripped = prompt(marked.strippedSource(), sourceLang, context, terms);
-        return call(stripped, marked.strippedSource().length(), 0, priority, group)
+        return call(stripped, marked.strippedSource().length(), 0, tag)
                 .thenApply(out -> rebuildStripped(marked, out)
                         .map(s -> new Result(s, Outcome.STRIPPED))
                         .orElseGet(() -> new Result(line, Outcome.ORIGINAL)));
@@ -282,9 +304,9 @@ public final class LineTranslator {
     }
 
     /** Cut-off output becomes "", which every rebuild rejects, so the next fallback step runs. */
-    private CompletableFuture<String> call(String prompt, int sourceChars, double temperature, Priority priority, Object group) {
+    private CompletableFuture<String> call(String prompt, int sourceChars, double temperature, Tag tag) {
         GenerationOptions opts = GenerationOptions.forSource(sourceChars, Languages.tokensPerChar(settings.targetLang()), temperature);
-        return scheduler.submit(priority, group, () -> backend.complete(prompt, opts))
+        return scheduler.submit(tag, () -> backend.complete(prompt, opts))
                 .exceptionallyCompose(e -> {
                     Throwable cause = e instanceof CompletionException && e.getCause() != null ? e.getCause() : e;
                     return cause instanceof OutputTruncatedException
