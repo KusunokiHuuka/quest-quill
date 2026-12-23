@@ -11,6 +11,7 @@ import net.minecraftforge.client.ConfigScreenHandler;
 import net.minecraftforge.client.event.ClientPlayerNetworkEvent;
 import net.minecraftforge.client.event.RegisterClientReloadListenersEvent;
 import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.RenderGuiEvent;
 import net.minecraftforge.client.event.ScreenEvent;
 import net.minecraftforge.event.GameShuttingDownEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
@@ -47,6 +48,9 @@ public final class ClientInit {
         List<Runnable> onResourcesReloaded = new ArrayList<>();
         // new settings: progress is dropped and what is shown follows them
         Runnable configChanged = () -> {
+            if (!TranslateConfig.translatingChanged()) {
+                return;
+            }
             ui.resetProgress();
             onConfigChanged.forEach(Runnable::run);
         };
@@ -76,6 +80,11 @@ public final class ClientInit {
                     QuestLang.invalidate();
                     onResourcesReloaded.forEach(Runnable::run);
                 }));
+        Events.on(modBus, ModConfigEvent.Loading.class, e -> {
+            if (e.getConfig().getSpec() == TranslateConfig.SPEC) {
+                TranslateConfig.translatingChanged(); // remembers the settings the game starts with
+            }
+        });
         Events.on(modBus, ModConfigEvent.Reloading.class, e -> {
             if (e.getConfig().getSpec() == TranslateConfig.SPEC) {
                 Minecraft.getInstance().execute(configChanged);
@@ -83,6 +92,7 @@ public final class ClientInit {
         });
 
         Events.on(ScreenEvent.Render.Post.class, ui::onScreenRender);
+        Events.on(RenderGuiEvent.Post.class, e -> ui.onHudRender(e.getGuiGraphics()));
         Events.onClientTick(ui::onTick);
         Events.on(ClientPlayerNetworkEvent.LoggingOut.class, e -> ui.resetProgress());
         Events.on(GameShuttingDownEvent.class, e -> service.close());

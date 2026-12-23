@@ -166,6 +166,23 @@ class LineTranslatorTest {
     }
 
     @Test
+    void anotherModelsTranslationIsShownUntilReplaced() throws Exception {
+        run(translator(new FakeBackend(s -> "前のモデル")), "Hello");
+        TranslatorSettings big = TranslatorSettings.defaults("big-model");
+        LineTranslator t = new LineTranslator(new FakeBackend(s -> "新しいモデル"), scheduler, cache,
+                GlossaryIndex::empty, big, List.of("no-such-model", "test-model"));
+        assertEquals("前のモデル", t.cached("Hello").orElseThrow());
+        assertTrue(t.missing("Hello"), "this model has not translated it");
+        assertEquals(new Result("新しいモデル", Outcome.TRANSLATED), run(t, "Hello"));
+        assertEquals("新しいモデル", t.cached("Hello").orElseThrow());
+        assertFalse(t.missing("Hello"));
+        // the form is no model: a translation in the other one is not shown
+        TranslatorSettings plain = new TranslatorSettings("big-model", "en", "ja", "plain", TagSyntax.ANGLE, 16, false);
+        assertTrue(new LineTranslator(FakeBackend.identity(), scheduler, cache, GlossaryIndex::empty, plain,
+                List.of("test-model")).cached("Hello").isEmpty());
+    }
+
+    @Test
     void failedLinesAreCountedUntilTheyWork() throws Exception {
         FakeBackend b = new FakeBackend(s -> "");
         LineTranslator t = translator(b);

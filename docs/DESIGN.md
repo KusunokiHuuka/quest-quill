@@ -110,7 +110,11 @@ source line. Not keyed by quest id, so pack updates re-translate only changed li
 append-only JSONL in the instance (`questquill/cache/translations.jsonl`), last write wins,
 compacted when it grows 1.5x past its entries. A lock file serializes writers (two games
 started from one instance); a torn last line from a crash is skipped and never swallows the next append. The
-glossary is not in the key; a forced re-translation (`Ctrl+G`) overwrites an entry. The
+glossary is not in the key; a forced re-translation (`Ctrl+G`) overwrites an entry. A line the
+chosen model has not translated shows another model's saved translation (`LineTranslator.cached`:
+8B, 2B, 0.8B, then an own server's), so changing the model does not turn the book back to the
+original; it still counts as missing, so `G` or `Shift+G` replaces it. Only the model may differ:
+with another form or name setting the old text is not shown. The
 settings screen's first page has "Translation cache: Delete all" (after a confirmation). It
 first drops the queued requests of running batches (so a chapter being translated does not
 fill the cache again), then, under the file lock, empties the file and only then the map (a
@@ -205,8 +209,13 @@ their Maven repositories). Client-only mod; `core` is shipped inside the mod jar
 - `Shift+G` (Phase 4): the selected chapter (its title, subtitle and every quest) at batch
   priority, so a `G` on another quest jumps ahead. Every quest of the chapter is set to
   `TRANSLATED`. Pressed again while it runs: cancels the queued lines (the 1–2 in flight finish).
-  Pressed when everything is cached: just shows the chapter translated. The overlay shows
-  "翻訳中 x/y (Shift+G で中止)".
+  Pressed when everything is cached: shows the chapter translated; if it was shown translated
+  already, asks whether to translate the remaining chapters (the visible ones with missing lines,
+  from the next one on). The overlay shows "翻訳中 x/y (Shift+G で中止)", the key only where it
+  would stop what runs.
+- Remaining chapters (0.4.0): one batch, sent chapter by chapter, since preparing the prompts of a
+  whole book at once would freeze the game. `Shift+G` on any chapter stops it; asking again goes on
+  with what is left. A failure ends it (the overlay says why).
 - `Ctrl+G` (Phase 4): the open quest again with `force`, replacing its cache entries (official and
   override fields are left alone), for a line that came out wrong. The same prompt at temperature 0
   gives the same text (29 of 30 lines), so a line that has a translation is asked at 0.3, then 0.5,
@@ -311,7 +320,13 @@ Each quest object has a display state, kept in memory per game session:
 - Changing the setting resets every object to `DEFAULT` and clears the FTB cached text
   (`clearCachedData()` on the quest file) so the book redraws.
 - When a result arrives, on the main thread (at most once per tick): `clearCachedData()` on the
-  quest, then `refreshViewQuestPanel()` / `refreshQuestPanel()`. Chapter batches refresh per quest.
+  quest, then `refreshViewQuestPanel()` / `refreshQuestPanel()`, each only when what it shows
+  changed: refreshing the viewed quest scrolls it back to its top, which a batch on other quests
+  must not do to someone reading.
+- While no book is open (`showProgress`, default on): a running chapter, guide or book batch and
+  the engine's download are shown at the top left of the game screen (`RenderGuiEvent`), and their
+  end or failure as a toast. Hidden with F1 and F3. Changing only this setting does not reset what
+  runs (`TranslateConfig.translatingChanged`).
 - Small overlay at the bottom of the quest book (z 2500, above FTB's 2000 + tooltips): "翻訳中
   3/12", notices ("open a quest first", "edit mode"). On the first failure of a quest the rest of
   its queued lines are cancelled.
@@ -573,11 +588,14 @@ translation, screenshots again, presses `G` again, and writes what the book show
   from the copy.
 - `options.txt` (`lang:`), `config/questquill-client.toml` in `run/devtest` select the case.
 - Properties: `-Pdevtest.quests=<hex ids>`, `-Pdevtest.count=3`, `-Pdevtest.label=<name>`,
-  `-Pdevtest.script=quests|p4|again|config|guide|wrap` (`wrap`: Japanese text with English names through
+  `-Pdevtest.script=quests|p4|again|book|download|config|guide|wrap` (`wrap`: Japanese text with English names through
   `Font.split` at many widths, at the title screen; `p4`: writes an override for the first quest, then
   `Ctrl+G`, `Shift+G` on the smallest chapter, again, and `Shift+G` start/stop on the biggest;
   `again`: `Ctrl+G` twice must change the text, then a server that is not there must be explained;
   give it a quest the pack has no translation for;
+  `book`: the remaining chapters: asked, started, read and closed meanwhile, stopped, shown with
+  another model chosen, and two chapters to the end;
+  `download`: the engine's download with the book closed (`-Pdevtest.home` without a runtime);
   `guide`: `G`, `G`, `Shift+G` in a guide, `-Pdevtest.guide=<id>` (default the test guide
   `questquill:devtest`), with `-Pdevtest.page=<page id>` one more page instead of `Shift+G`, for
   big guides; PASS/FAIL lines in the report),

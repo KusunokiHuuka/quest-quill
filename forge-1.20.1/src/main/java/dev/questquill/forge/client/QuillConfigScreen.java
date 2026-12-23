@@ -60,8 +60,8 @@ public final class QuillConfigScreen extends Screen {
     private static List<Section> sections() {
         return List.of(
                 new Section("translation", List.of(TranslateConfig.ENABLED, TranslateConfig.TARGET_LANGUAGE,
-                        TranslateConfig.AUTO_SHOW_CACHED, TranslateConfig.FORM, TranslateConfig.TRANSLATE_ITEM_NAMES,
-                        TranslateConfig.TRANSLATE_MOD_NAMES)),
+                        TranslateConfig.AUTO_SHOW_CACHED, TranslateConfig.SHOW_PROGRESS, TranslateConfig.FORM,
+                        TranslateConfig.TRANSLATE_ITEM_NAMES, TranslateConfig.TRANSLATE_MOD_NAMES)),
                 new Section("engine", List.of(TranslateConfig.MODE, TranslateConfig.MODEL, TranslateConfig.ACCELERATOR,
                         TranslateConfig.GPU_LAYERS, TranslateConfig.IDLE_MINUTES, TranslateConfig.MAX_CONCURRENT)),
                 new Section("external", List.of(TranslateConfig.SERVER_API, TranslateConfig.SERVER_URL,

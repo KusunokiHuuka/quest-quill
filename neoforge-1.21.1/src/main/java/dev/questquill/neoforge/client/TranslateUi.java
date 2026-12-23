@@ -18,6 +18,7 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.components.toasts.SystemToast;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.resources.language.LanguageInfo;
 import net.minecraft.network.chat.Component;
@@ -53,6 +54,7 @@ public final class TranslateUi {
     private static final long NOTICE_MS = 4000;
     /** Long enough to read what to do about it. */
     private static final long ERROR_MS = 30000;
+    private static final SystemToast.SystemToastId TOAST = new SystemToast.SystemToastId(10000);
     private static final int ANY_MODIFIER = GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SUPER;
 
     public static final KeyMapping TRANSLATE_KEY = new KeyMapping("key.questquill.translate",
@@ -78,7 +80,7 @@ public final class TranslateUi {
     }
 
     private final TranslatorService service;
-    private final List<Predicate<Screen>> screens = new ArrayList<>();
+    private final List<BookScreen> screens = new ArrayList<>();
     private final List<Runnable> cacheListeners = new ArrayList<>();
     /**
      * Batch groups running now (a chapter, a guide) and the run each one is: a group stopped and
@@ -87,6 +89,20 @@ public final class TranslateUi {
      */
     private final Map<Object, Integer> runningBatches = new HashMap<>();
     private int nextBatchRun;
+    /** The parts (chapters) of a batch that goes through several; null: none does. */
+    @Nullable
+    private Steps steps;
+    /** Kept between two parts, when nothing is counted for a moment. */
+    @Nullable
+    private Component lastProgress;
+    /** The engine is being downloaded: say when it is ready. */
+    private boolean downloading;
+
+    private record Steps(Object group, int step, int of) {
+    }
+
+    private record BookScreen(Predicate<Screen> matches, Predicate<Screen> keyStops) {
+    }
 
     /** Submissions waiting for the glossary. */
     private int preparing;
@@ -115,9 +131,13 @@ public final class TranslateUi {
         return service;
     }
 
-    /** The overlay is drawn on screens that match. */
-    public void addScreen(Predicate<Screen> isBookScreen) {
-        screens.add(isBookScreen);
+    /**
+     * The overlay is drawn on screens that match.
+     *
+     * @param keyStops {@link #BATCH_KEY} pressed on this (matching) screen now would stop a batch
+     */
+    public void addScreen(Predicate<Screen> isBookScreen, Predicate<Screen> keyStops) {
+        screens.add(new BookScreen(isBookScreen, keyStops));
     }
 
     /** Runs after the cache finished loading (to show cached translations). */
@@ -170,24 +190,12 @@ public final class TranslateUi {
 
     public void onScreenRender(ScreenEvent.Render.Post event) {
         Screen screen = event.getScreen();
-        if (screens.stream().noneMatch(p -> p.test(screen))) {
+        BookScreen book = screens.stream().filter(b -> b.matches().test(screen)).findFirst().orElse(null);
+        if (book == null) {
             return;
         }
         long now = Util.getMillis();
-        List<Component> lines = new ArrayList<>(4);
-        Component engine = engineStatus();
-        if (engine != null) {
-            lines.add(engine);
-        }
-        if (preparing > 0 && service.glossaryBuilding()) {
-            lines.add(Component.translatable("questquill.overlay.glossary"));
-        }
-        if (total > done) {
-            lines.add(runningBatches.isEmpty()
-                    ? Component.translatable("questquill.overlay.progress", done, total)
-                    : Component.translatable("questquill.overlay.progress_chapter", done, total,
-                    BATCH_KEY.getTranslatedKeyMessage()));
-        }
+        List<Component> lines = progressLines(book.keyStops().test(screen));
         if (notice != null && now < noticeUntil) {
             lines.add(notice);
         }
@@ -221,6 +229,74 @@ public final class TranslateUi {
             y += 11;
         }
         g.pose().popPose();
+    }
+
+    /**
+     * On the game screen, top left, while no book is open: the progress of what takes long (a
+     * chapter, a guide, a download).
+     */
+    public void onHudRender(GuiGraphics g) {
+        Minecraft mc = Minecraft.getInstance();
+        if ((runningBatches.isEmpty() && !installing()) || !TranslateConfig.SHOW_PROGRESS.get() || bookOpen()
+                || mc.getDebugOverlay().showDebugScreen()) {
+            return;
+        }
+        int y = 5;
+        for (Component line : progressLines(false)) {
+            g.fill(2, y - 2, 5 + mc.font.width(line) + 3, y + 9, 0x90000000);
+            g.drawString(mc.font, line, 5, y, 0xFFFFFF, false);
+            y += 11;
+        }
+    }
+
+    /** @param keyStops the batch key would stop what is running: say so */
+    private List<Component> progressLines(boolean keyStops) {
+        List<Component> lines = new ArrayList<>(4);
+        Component engine = engineStatus();
+        if (engine != null) {
+            lines.add(engine);
+        }
+        if (preparing > 0 && service.glossaryBuilding()) {
+            lines.add(Component.translatable("questquill.overlay.glossary"));
+        }
+        if (total > done) {
+            lastProgress = steps == null ? Component.translatable("questquill.overlay.progress", done, total)
+                    : Component.translatable("questquill.overlay.progress_steps", steps.step(), steps.of(), done, total);
+        }
+        if (lastProgress != null && (total > done || steps != null)) {
+            lines.add(keyStops
+                    ? Component.translatable("questquill.overlay.with_stop", lastProgress, BATCH_KEY.getTranslatedKeyMessage())
+                    : lastProgress);
+        }
+        return lines;
+    }
+
+    private boolean bookOpen() {
+        Screen screen = Minecraft.getInstance().screen;
+        return screen != null && screens.stream().anyMatch(b -> b.matches().test(screen));
+    }
+
+    /** The engine's files are being downloaded, checked or unpacked. */
+    private boolean installing() {
+        ManagedServerBackend managed = service.managed();
+        return managed != null && switch (managed.status().phase()) {
+            case DOWNLOADING, VERIFYING, EXTRACTING -> true;
+            default -> false;
+        };
+    }
+
+    /** A chapter, a guide or a download finished: in the book's overlay, or while no book is open as a toast. */
+    public void finished(Component c) {
+        notice(c);
+        toast(c);
+    }
+
+    /** In the corner of the screen, if no book is open (its overlay says the same) and the player wants it. */
+    private void toast(Component c) {
+        if (!bookOpen() && TranslateConfig.SHOW_PROGRESS.get()) {
+            Minecraft mc = Minecraft.getInstance();
+            mc.getToasts().addToast(SystemToast.multiline(mc, TOAST, Component.literal("Quest Quill"), c));
+        }
     }
 
     /** Download / start progress of the managed server, or null when there is nothing to show. */
@@ -264,6 +340,22 @@ public final class TranslateUi {
 
     /** Called every client tick: forget the counters once everything is done. */
     public void onTick() {
+        ManagedServerBackend managed = service.managed();
+        ManagedServerBackend.Phase phase = managed == null ? ManagedServerBackend.Phase.STOPPED : managed.status().phase();
+        if (phase == ManagedServerBackend.Phase.DOWNLOADING) {
+            downloading = true;
+        } else if (downloading && phase == ManagedServerBackend.Phase.READY) {
+            downloading = false;
+            if (runningBatches.isEmpty()) { // else its own end is told
+                toast(Component.translatable("questquill.msg.engine_ready"));
+            }
+        } else if (phase == ManagedServerBackend.Phase.STOPPED || phase == ManagedServerBackend.Phase.FAILED) {
+            downloading = false;
+        }
+        forgetFinished();
+    }
+
+    private void forgetFinished() {
         if (total > 0 && total == done) {
             total = 0;
             done = 0;
@@ -280,6 +372,7 @@ public final class TranslateUi {
             service.cancel(group);
         }
         runningBatches.clear();
+        steps = null;
         epoch++;
         preparing = 0;
         total = 0;
@@ -290,6 +383,26 @@ public final class TranslateUi {
 
     public boolean batchRunning(Object group) {
         return runningBatches.containsKey(group);
+    }
+
+    /** This run of the batch is still going: neither stopped nor reset. */
+    public boolean batchRunning(Object group, int run) {
+        return Integer.valueOf(run).equals(runningBatches.get(group));
+    }
+
+    /** The batch goes on with part {@code step} of {@code of} (counted from 1), for the overlay. */
+    public void batchStep(Object group, int step, int of) {
+        forgetFinished(); // counted per part
+        if (steps == null) {
+            lastProgress = null; // of something else
+        }
+        steps = new Steps(group, step, of);
+    }
+
+    private void endSteps(Object group) {
+        if (steps != null && steps.group().equals(group)) {
+            steps = null;
+        }
     }
 
     /** Marks a batch as running (the overlay shows how to stop it); returns this run, for {@link #finishBatch}. */
@@ -304,6 +417,7 @@ public final class TranslateUi {
         if (runningBatches.remove(group) == null) {
             return false;
         }
+        endSteps(group);
         service.cancel(group);
         return true;
     }
@@ -313,7 +427,11 @@ public final class TranslateUi {
      * newer run of the same group is going (which stays).
      */
     public boolean finishBatch(Object group, int run) {
-        return runningBatches.remove(group, run);
+        if (!runningBatches.remove(group, run)) {
+            return false;
+        }
+        endSteps(group);
+        return true;
     }
 
     // ---- readiness ----
@@ -472,7 +590,7 @@ public final class TranslateUi {
                     .map(l -> qt.lineTranslator().translate(l, job.context(), priority, group, force))
                     .toList();
             for (CompletableFuture<LineTranslator.Result> fut : futures) {
-                if (fut.isDone()) {
+                if (fut.isDone() && !fut.isCompletedExceptionally()) { // one that failed at once is told below
                     continue;
                 }
                 total++;
@@ -503,9 +621,11 @@ public final class TranslateUi {
         LOG.warn("Translation failed", e);
         // the server is likely down: drop what is still queued instead of failing one by one
         service.cancel(group);
-        error(BackendException.known(e)
+        Component why = BackendException.known(e)
                 .map(b -> Component.translatable(b.problem().translationKey(), b.args()))
-                .orElseGet(() -> Component.translatable("questquill.error.failed", rootMessage(e))));
+                .orElseGet(() -> Component.translatable("questquill.error.failed", rootMessage(e)));
+        error(why);
+        toast(why);
         translatingFailed = true;
         notice = null; // "Retranslating..." no longer holds
     }

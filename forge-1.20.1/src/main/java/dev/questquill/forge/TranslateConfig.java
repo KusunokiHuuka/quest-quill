@@ -42,6 +42,7 @@ public final class TranslateConfig {
     public static final ForgeConfigSpec.BooleanValue ENABLED;
     public static final ForgeConfigSpec.ConfigValue<String> TARGET_LANGUAGE;
     public static final ForgeConfigSpec.BooleanValue AUTO_SHOW_CACHED;
+    public static final ForgeConfigSpec.BooleanValue SHOW_PROGRESS;
     public static final ForgeConfigSpec.EnumValue<Form> FORM;
     public static final ForgeConfigSpec.EnumValue<ItemNames> TRANSLATE_ITEM_NAMES;
     public static final ForgeConfigSpec.BooleanValue TRANSLATE_MOD_NAMES;
@@ -77,6 +78,11 @@ public final class TranslateConfig {
                         "false: every quest and guide page shows the original until G is pressed on it.")
                 .translation("questquill.configuration.autoShowCached")
                 .define("autoShowCached", true);
+        SHOW_PROGRESS = b.comment(
+                        "While no quest book or guide is open: show the progress of a chapter, a guide or a download",
+                        "in the corner of the game screen, and say when it is done.")
+                .translation("questquill.configuration.showProgress")
+                .define("showProgress", true);
         FORM = b.comment("Japanese only: POLITE (desu/masu) or PLAIN.")
                 .translation("questquill.configuration.form")
                 .defineEnum("form", Form.POLITE);
@@ -150,6 +156,22 @@ public final class TranslateConfig {
 
     static boolean isLocaleSetting(Object o) {
         return o instanceof String s && (s.equalsIgnoreCase("auto") || s.matches("[A-Za-z]{2,3}(_[A-Za-z0-9]{2,4})?"));
+    }
+
+    private static List<Object> applied;
+
+    /**
+     * Whether a setting that matters to translations differs from the last call. Showing the
+     * progress does not: switching it must not stop a chapter being translated.
+     */
+    public static boolean translatingChanged() {
+        List<Object> now = List.of(ENABLED.get(), TARGET_LANGUAGE.get(), AUTO_SHOW_CACHED.get(), FORM.get(),
+                TRANSLATE_ITEM_NAMES.get(), TRANSLATE_MOD_NAMES.get(), MODE.get(), MODEL.get(), ACCELERATOR.get(),
+                GPU_LAYERS.get(), IDLE_MINUTES.get(), MAX_CONCURRENT.get(), SERVER_API.get(), SERVER_URL.get(),
+                SERVER_MODEL.get());
+        boolean changed = !now.equals(applied);
+        applied = now;
+        return changed;
     }
 
     /** {@code null} for "auto", else the lower-case locale. */

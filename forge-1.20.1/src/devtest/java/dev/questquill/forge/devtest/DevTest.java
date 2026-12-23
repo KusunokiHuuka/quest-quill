@@ -52,6 +52,7 @@ import java.util.Locale;
  * {@code questquill.devtest.label} (report/screenshot prefix),
  * {@code questquill.devtest.script}: {@code quests} (default, the G walk above), {@code p4}
  * (override file, Ctrl+G, Shift+G on a small chapter, Shift+G again, Shift+G cancel on a big one),
+ * {@code book} (Shift+G for the remaining chapters, see {@link BookScript}),
  * {@code config} (the settings screen, from the title screen; run it with its own
  * {@code devtest.home}: it deletes the saved translations), {@code wrap} (Japanese line breaks)
  * or {@code guide} (a GuideME guide, see {@link GuideScript}).
@@ -62,7 +63,7 @@ public final class DevTest {
     private static final String WORLD = "ftbqt-devtest";
     private static final int TIMEOUT_TICKS = 20 * 600;
 
-    private final TranslateController controller;
+    final TranslateController controller;
     final String label = System.getProperty("questquill.devtest.label", "run");
     private final String script = System.getProperty("questquill.devtest.script", "quests");
     private static final String OVERRIDE_TITLE = "【上書き】テスト用タイトル";
@@ -76,7 +77,7 @@ public final class DevTest {
     /** A batch group "running" while the settings are saved: applying them stops it. */
     private static final Object PROBE = new Object();
 
-    private final TranslateUi ui;
+    final TranslateUi ui;
 
     private DevTest(TranslateUi ui, TranslateController controller) {
         this.ui = ui;
@@ -152,6 +153,14 @@ public final class DevTest {
         }
         if (script.equals("p4")) {
             runP4(mc);
+            return;
+        }
+        if (script.equals("book")) {
+            BookScript.run(this, mc);
+            return;
+        }
+        if (script.equals("download")) {
+            BookScript.runDownload(this, mc);
             return;
         }
         if (script.equals("again")) {
@@ -257,9 +266,19 @@ public final class DevTest {
                 if (step == 4) {
                     dev.questquill.forge.TranslateConfig.SERVER_URL.set("http://127.0.0.1:9");
                     dev.questquill.forge.TranslateConfig.MODE.set(dev.questquill.forge.TranslateConfig.Mode.EXTERNAL);
+                    step = 7; // the changed file is noticed a moment later, which stops what runs
+                    wait = 60;
+                    return;
                 }
                 press(mc, GLFW.GLFW_MOD_CONTROL);
                 step++;
+                waited = 0;
+                wait = 5;
+            }
+            case 7 -> {
+                press(mc, GLFW.GLFW_MOD_CONTROL);
+                mc.setScreen(null); // the failure must be told outside the book as well
+                step = 5;
                 waited = 0;
                 wait = 5;
             }
@@ -281,6 +300,7 @@ public final class DevTest {
                 }
                 String shown = error == null ? "" : ((net.minecraft.network.chat.Component) error).getString();
                 report.add("error shown: " + shown);
+                check("the failure is told outside the book", BookScript.toastShown(mc));
                 check("the error names the server", shown.contains("http://127.0.0.1:9") && !shown.contains("questquill."));
                 shot(mc, label + "-again-3-no-server");
                 dev.questquill.forge.TranslateConfig.MODE.set(dev.questquill.forge.TranslateConfig.Mode.MANAGED);
@@ -362,7 +382,9 @@ public final class DevTest {
             }
             case 5 -> {
                 check("second Shift+G sent nothing", !controller.busy());
+                check("second Shift+G offers the other chapters", mc.screen instanceof net.minecraft.client.gui.screens.ConfirmScreen);
                 shot(mc, label + "-p4-5-chapter-again");
+                mc.screen.keyPressed(GLFW.GLFW_KEY_ESCAPE, 0, 0);
                 // the chapter with the most to translate, to cancel
                 chapter = file.getAllChapters().stream()
                         .max(Comparator.comparingInt(this::titledCount)).orElseThrow();

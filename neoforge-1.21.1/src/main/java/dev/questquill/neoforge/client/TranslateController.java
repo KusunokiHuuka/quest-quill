@@ -26,7 +26,9 @@ import dev.questquill.neoforge.TranslateConfig;
 import dev.questquill.neoforge.mixin.ftbquests.BaseScreenAccessor;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.screens.ConfirmScreen;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.network.chat.CommonComponents;
 import net.minecraft.network.chat.Component;
 import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
@@ -35,6 +37,7 @@ import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -63,6 +66,12 @@ public final class TranslateController {
     private record ChapterGroup(long chapterId) {
     }
 
+    /** Queue group of the chapters that are left, one after the other. */
+    private record BookGroup() {
+    }
+
+    private static final BookGroup BOOK = new BookGroup();
+
     private final TranslateUi ui;
     private final TranslatorService service;
     private final Set<Long> dirtyObjects = new LinkedHashSet<>();
@@ -74,7 +83,10 @@ public final class TranslateController {
     public TranslateController(TranslateUi ui) {
         this.ui = ui;
         this.service = ui.service();
-        ui.addScreen(s -> questScreen(s) != null);
+        ui.addScreen(s -> questScreen(s) != null, s -> {
+            Chapter shown = questScreen(s).getSelectedChapter().orElse(null);
+            return ui.batchRunning(BOOK) || (shown != null && ui.batchRunning(new ChapterGroup(shown.id)));
+        });
         ui.onCacheLoaded(() -> dirtyAll = true);
     }
 
@@ -151,9 +163,20 @@ public final class TranslateController {
                 }
             }
             boolean refreshChapters = chapters;
+            boolean all = dirtyAll;
+            Set<Long> dirty = Set.copyOf(dirtyObjects);
             file.getQuestScreen().ifPresent(qs -> {
-                qs.refreshViewQuestPanel();
-                qs.refreshQuestPanel();
+                // only what changed: refreshing the viewed quest scrolls it back to its top, which a
+                // batch working on other quests must not do to the player reading it
+                Quest viewed = qs.getViewedQuest();
+                if (all || (viewed != null && dirty.contains(viewed.id))) {
+                    qs.refreshViewQuestPanel();
+                }
+                Chapter shown = qs.getSelectedChapter().orElse(null);
+                if (all || (shown != null && (dirty.contains(shown.id) || !shown.getQuestLinks().isEmpty()
+                        || shown.getQuests().stream().anyMatch(q -> dirty.contains(q.id))))) {
+                    qs.refreshQuestPanel();
+                }
                 if (refreshChapters) {
                     qs.refreshChapterPanel();
                 }
@@ -243,6 +266,10 @@ public final class TranslateController {
     // ---- Shift+G: the selected chapter ----
 
     private void onChapterKey(QuestScreen qs) {
+        if (ui.stopBatch(BOOK)) {
+            notice(Component.translatable("questquill.msg.book_cancelled"));
+            return;
+        }
         Chapter chapter = qs.getSelectedChapter().orElse(null);
         if (chapter == null) {
             notice(Component.translatable("questquill.msg.open_chapter"));
@@ -276,15 +303,15 @@ public final class TranslateController {
         if (missing && !ui.engineReady(retry)) {
             return;
         }
-        // the chapter reads translated from now on, also with autoShowCached off
-        QuestTextHook.setState(chapterId, DisplayState.TRANSLATED);
-        for (Quest q : chapter.getQuests()) {
-            QuestTextHook.setState(q.id, DisplayState.TRANSLATED);
-        }
-        dirtyAll = true;
+        boolean auto = TranslateConfig.AUTO_SHOW_CACHED.get();
+        boolean shownBefore = chapter.getQuests().stream().allMatch(q -> QuestTextHook.state(q.id).showsTranslation(auto));
+        showTranslated(chapter);
         if (!missing) {
             notice(TranslateUi.withUntranslated(Component.translatable("questquill.msg.chapter_done", chapter.getTitle()),
                     TranslateUi.untranslated(jobs(fields), qt.lineTranslator())));
+            if (shownBefore) { // else the key was pressed to see this chapter translated
+                offerTheRest(chapter, langs, qt);
+            }
             return;
         }
         int run = ui.startBatch(new ChapterGroup(chapterId));
@@ -293,11 +320,109 @@ public final class TranslateController {
         ui.submit(langs, jobs(fields), qt, new ChapterGroup(chapterId), Priority.BATCH, false, this::onLineDone)
                 .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
                     if (ui.finishBatch(new ChapterGroup(chapterId), run) && err == null) {
-                        notice(TranslateUi.withUntranslated(
+                        ui.finished(TranslateUi.withUntranslated(
                                 Component.translatable("questquill.msg.chapter_finished", chapter.getTitle()),
                                 TranslateUi.untranslated(jobs(fields), qt.lineTranslator())));
                     }
                 }));
+    }
+
+    /** The chapter reads translated from now on, also with autoShowCached off. */
+    private void showTranslated(Chapter chapter) {
+        showTranslated(chapter.id);
+        chapter.getQuests().forEach(q -> showTranslated(q.id));
+    }
+
+    private void showTranslated(long id) {
+        if (!QuestTextHook.state(id).showsTranslation(TranslateConfig.AUTO_SHOW_CACHED.get())) {
+            dirtyObjects.add(id);
+        }
+        QuestTextHook.setState(id, DisplayState.TRANSLATED);
+    }
+
+    // ---- Shift+G on a chapter that is done: the chapters that are left ----
+
+    /** The chapters the player sees that have something to translate, from the one after {@code from} on. */
+    private static List<Chapter> chaptersLeft(Chapter from, Langs langs, QuestTextTranslator qt) {
+        ClientQuestFile file = ClientQuestFile.INSTANCE;
+        List<Chapter> all = new ArrayList<>(file.getVisibleChapters(file.selfTeamData));
+        Collections.rotate(all, -all.indexOf(from) - 1);
+        return all.stream()
+                .filter(c -> TranslateUi.anyMissing(jobs(collectChapter(c, langs)), qt.lineTranslator()))
+                .toList();
+    }
+
+    private void offerTheRest(Chapter chapter, Langs langs, QuestTextTranslator qt) {
+        List<Chapter> left = chaptersLeft(chapter, langs, qt);
+        if (left.isEmpty()) {
+            notice(Component.translatable("questquill.msg.book_done"));
+            return;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        Screen book = mc.screen;
+        List<Long> ids = left.stream().map(c -> c.id).toList();
+        mc.setScreen(new ConfirmScreen(yes -> {
+            mc.setScreen(book);
+            if (yes) {
+                translateChapters(ids);
+            }
+        }, Component.translatable("questquill.book.title"),
+                Component.translatable("questquill.book.body", chapter.getTitle(), left.size(),
+                        left.stream().mapToInt(c -> c.getQuests().size()).sum(), CHAPTER_KEY.getTranslatedKeyMessage()),
+                Component.translatable("questquill.book.confirm"), CommonComponents.GUI_CANCEL));
+    }
+
+    private void translateChapters(List<Long> ids) {
+        Chapter first = chapter(ids.get(0));
+        Runnable retry = () -> {
+            if (questScreen(Minecraft.getInstance().screen) != null) {
+                translateChapters(ids);
+            }
+        };
+        if (first == null || checkReady(first, retry) == null || !ui.engineReady(retry)) {
+            return;
+        }
+        int run = ui.startBatch(BOOK);
+        notice(Component.translatable("questquill.msg.book_started", ids.size(), CHAPTER_KEY.getTranslatedKeyMessage()));
+        translateNext(ids, 0, 0, run);
+    }
+
+    /**
+     * Chapter {@code i} of the list, then the ones after it. One at a time: preparing the prompts of
+     * a whole book at once would stop the game for a moment.
+     */
+    private void translateNext(List<Long> ids, int i, int untranslated, int run) {
+        if (!ui.batchRunning(BOOK, run)) {
+            return; // stopped, logged out or the config changed
+        }
+        if (i == ids.size()) {
+            ui.finishBatch(BOOK, run);
+            ui.finished(TranslateUi.withUntranslated(Component.translatable("questquill.msg.book_finished"), untranslated));
+            return;
+        }
+        Chapter chapter = chapter(ids.get(i));
+        Langs langs = chapter == null ? null : QuestTextHook.activeLangs(chapter);
+        QuestTextTranslator qt = langs == null ? null : service.translator(langs);
+        if (qt == null) { // the chapter is gone: the quests were edited meanwhile
+            translateNext(ids, i + 1, untranslated, run);
+            return;
+        }
+        showTranslated(chapter);
+        List<TranslateUi.Job> jobs = jobs(collectChapter(chapter, langs));
+        ui.batchStep(BOOK, i + 1, ids.size());
+        ui.submit(langs, jobs, qt, BOOK, Priority.BATCH, false, this::onLineDone)
+                .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
+                    if (err != null) {
+                        ui.finishBatch(BOOK, run); // the overlay says why
+                        return;
+                    }
+                    translateNext(ids, i + 1, untranslated + TranslateUi.untranslated(jobs, qt.lineTranslator()), run);
+                }));
+    }
+
+    @Nullable
+    private static Chapter chapter(long id) {
+        return ClientQuestFile.exists() && ClientQuestFile.INSTANCE.getBase(id) instanceof Chapter c ? c : null;
     }
 
     // ---- shared ----

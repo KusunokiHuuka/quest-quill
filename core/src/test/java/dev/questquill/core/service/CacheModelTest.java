@@ -4,6 +4,8 @@ import dev.questquill.core.runtime.Accelerator;
 import dev.questquill.core.runtime.ModelCatalog;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class CacheModelTest {
@@ -17,6 +19,14 @@ class CacheModelTest {
     void managedUsesTheModelSize() {
         assertEquals(ModelCatalog.modelId("2b"),
                 TranslatorService.cacheModel(engine(true, ServiceSettings.Api.OPENAI, "other")));
+    }
+
+    @Test
+    void otherModelsAreTheOnesNotChosen() {
+        assertEquals(List.of(ModelCatalog.modelId("8b"), ModelCatalog.modelId("0.8b"), "external"),
+                TranslatorService.otherModels(engine(true, ServiceSettings.Api.LLAMA_SERVER, " ")));
+        assertEquals(List.of(ModelCatalog.modelId("8b"), ModelCatalog.modelId("2b"), ModelCatalog.modelId("0.8b"), "external"),
+                TranslatorService.otherModels(engine(false, ServiceSettings.Api.OPENAI, "mine")));
     }
 
     @Test

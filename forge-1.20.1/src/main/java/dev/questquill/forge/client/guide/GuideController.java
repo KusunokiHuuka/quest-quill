@@ -64,7 +64,7 @@ public final class GuideController {
     GuideController(TranslateUi ui) {
         this.ui = ui;
         this.service = ui.service();
-        ui.addScreen(s -> guideScreen(s) != null);
+        ui.addScreen(s -> guideScreen(s) != null, s -> ui.batchRunning(new GuideGroup(((MutableGuide) guideScreen(s).getGuide()).getId())));
         ui.onCacheLoaded(() -> dirtyAll = true);
     }
 
@@ -277,7 +277,7 @@ public final class GuideController {
                         .toArray(CompletableFuture[]::new))
                 .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
                     if (ui.finishBatch(group, run) && err == null) {
-                        ui.notice(TranslateUi.withUntranslated(
+                        ui.finished(TranslateUi.withUntranslated(
                                 Component.translatable("questquill.msg.guide_finished", name), untranslated(parts)));
                     }
                 }));

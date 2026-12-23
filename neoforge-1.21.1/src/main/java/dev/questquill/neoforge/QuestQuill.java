@@ -26,6 +26,7 @@ import net.neoforged.neoforge.client.event.ClientPlayerNetworkEvent;
 import net.neoforged.neoforge.client.event.ClientTickEvent;
 import net.neoforged.neoforge.client.event.RegisterClientReloadListenersEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RenderGuiEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import net.neoforged.neoforge.client.gui.IConfigScreenFactory;
 import net.neoforged.neoforge.common.NeoForge;
@@ -81,9 +82,17 @@ public final class QuestQuill {
                     service.onResourcesReloaded();
                     onResourcesReloaded.forEach(Runnable::run);
                 }));
+        modBus.addListener(ModConfigEvent.Loading.class, e -> {
+            if (e.getConfig().getSpec() == TranslateConfig.SPEC) {
+                TranslateConfig.translatingChanged(); // remembers the settings the game starts with
+            }
+        });
         modBus.addListener(ModConfigEvent.Reloading.class, e -> {
             if (e.getConfig().getSpec() == TranslateConfig.SPEC) {
                 Minecraft.getInstance().execute(() -> {
+                    if (!TranslateConfig.translatingChanged()) {
+                        return;
+                    }
                     ui.resetProgress();
                     onConfigChanged.forEach(Runnable::run);
                 });
@@ -92,6 +101,7 @@ public final class QuestQuill {
 
         IEventBus bus = NeoForge.EVENT_BUS;
         bus.addListener(ScreenEvent.Render.Post.class, ui::onScreenRender);
+        bus.addListener(RenderGuiEvent.Post.class, e -> ui.onHudRender(e.getGuiGraphics()));
         bus.addListener(ClientTickEvent.Post.class, e -> ui.onTick());
         bus.addListener(ClientPlayerNetworkEvent.LoggingOut.class, e -> ui.resetProgress());
         bus.addListener(GameShuttingDownEvent.class, e -> service.close());
