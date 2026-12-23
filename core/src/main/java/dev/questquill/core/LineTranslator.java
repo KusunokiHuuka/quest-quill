@@ -78,6 +78,8 @@ public final class LineTranslator {
     private final Supplier<GlossaryIndex> glossary;
     private final TranslatorSettings settings;
     private final String fingerprint;
+    /** The same settings with other models: their translations are shown until this model has made its own. */
+    private final List<String> otherFingerprints;
     private final Map<String, Running> inflight = new ConcurrentHashMap<>();
     /** Translations the player asked to replace this session, by cache key ({@link #another}). */
     private final Map<String, Set<String>> turnedDown = new ConcurrentHashMap<>();
@@ -89,12 +91,22 @@ public final class LineTranslator {
     /** @param glossary supplies the current index; return {@link GlossaryIndex#empty()} until it is built */
     public LineTranslator(TranslationBackend backend, TranslationScheduler scheduler, TranslationCache cache,
                           Supplier<GlossaryIndex> glossary, TranslatorSettings settings) {
+        this(backend, scheduler, cache, glossary, settings, List.of());
+    }
+
+    /**
+     * @param glossary    supplies the current index; return {@link GlossaryIndex#empty()} until it is built
+     * @param otherModels models whose translations {@link #cached} falls back to, the best first
+     */
+    public LineTranslator(TranslationBackend backend, TranslationScheduler scheduler, TranslationCache cache,
+                          Supplier<GlossaryIndex> glossary, TranslatorSettings settings, List<String> otherModels) {
         this.backend = Objects.requireNonNull(backend);
         this.scheduler = Objects.requireNonNull(scheduler);
         this.cache = Objects.requireNonNull(cache);
         this.glossary = Objects.requireNonNull(glossary);
         this.settings = Objects.requireNonNull(settings);
         this.fingerprint = settings.fingerprint();
+        this.otherFingerprints = otherModels.stream().map(m -> settings.withModel(m).fingerprint()).toList();
     }
 
     public TranslatorSettings settings() {
@@ -102,23 +114,32 @@ public final class LineTranslator {
     }
 
     /**
-     * The translation if it is known without calling the model: the cached text, or the line itself
-     * when there is nothing to translate. Cheap enough for the render thread.
+     * What to show for {@code line} without calling the model: the cached translation (this model's,
+     * or else another's, so changing the model does not turn the book back to the original), or the
+     * line itself when there is nothing to translate. Cheap enough for the render thread.
      */
     public Optional<String> cached(String line) {
         Markup.Parsed p = Markup.parse(line, settings.tagSyntax());
         if (!translatable(p)) {
             return Optional.of(line);
         }
-        return cache.get(CacheKey.of(fingerprint, line)).map(TranslationCache.Entry::value);
+        Optional<TranslationCache.Entry> own = cache.get(CacheKey.of(fingerprint, line));
+        for (int i = 0; own.isEmpty() && i < otherFingerprints.size(); i++) {
+            own = cache.get(CacheKey.of(otherFingerprints.get(i), line));
+        }
+        return own.map(TranslationCache.Entry::value);
     }
 
     /**
-     * Translating {@code line} would call the model: not cached, and not known to fail (a line the
-     * model cannot do must not make its quest look unfinished forever).
+     * Translating {@code line} would call the model: this model has not translated it, and is not
+     * known to fail (a line it cannot do must not make its quest look unfinished forever).
      */
     public boolean missing(String line) {
-        return cached(line).isEmpty() && !cache.isFailed(CacheKey.of(fingerprint, line));
+        if (!translatable(Markup.parse(line, settings.tagSyntax()))) {
+            return false;
+        }
+        String key = CacheKey.of(fingerprint, line);
+        return cache.get(key).isEmpty() && !cache.isFailed(key);
     }
 
     /** The model could not translate {@code line}: it is shown in the original. */

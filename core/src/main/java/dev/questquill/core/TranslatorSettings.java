@@ -35,6 +35,12 @@ public record TranslatorSettings(String modelId, String sourceLang, String targe
         }
     }
 
+    /** The same settings with another model. */
+    public TranslatorSettings withModel(String otherModelId) {
+        return new TranslatorSettings(otherModelId, sourceLang, targetLang, form, tagSyntax, glossaryLimit, keepNames,
+                translateModNames);
+    }
+
     /** Mod names kept as written (the default). */
     public TranslatorSettings(String modelId, String sourceLang, String targetLang, String form,
                               TagSyntax tagSyntax, int glossaryLimit, boolean keepNames) {

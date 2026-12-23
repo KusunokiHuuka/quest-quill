@@ -31,6 +31,7 @@ import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -90,7 +91,8 @@ public final class TranslatorService {
 
     /** One backend + scheduler, and the translator for one set of {@link TranslatorSettings}. */
     private record Built(String backendKey, TranslationScheduler scheduler, TranslationBackend backend,
-                         TranslatorSettings settings, GlossaryCache.Spec glossary, QuestTextTranslator quests) {
+                         TranslatorSettings settings, List<String> otherModels, GlossaryCache.Spec glossary,
+                         QuestTextTranslator quests) {
     }
 
     /**
@@ -208,13 +210,16 @@ public final class TranslatorService {
                 langs.targetLang(), config.form(), TagSyntax.ANGLE, GLOSSARY_LIMIT, keepNames, modNames);
         GlossaryCache.Spec spec = glossarySpec(langs, keepNames, modNames);
         String backendKey = backendKey(engine, langs.targetLang());
+        List<String> others = otherModels(engine);
         Built b = built;
-        if (b != null && b.settings.equals(settings) && b.glossary.equals(spec) && b.backendKey.equals(backendKey)) {
+        if (b != null && b.settings.equals(settings) && b.otherModels.equals(others) && b.glossary.equals(spec)
+                && b.backendKey.equals(backendKey)) {
             return b.quests;
         }
         synchronized (this) {
             b = built;
-            if (b != null && b.settings.equals(settings) && b.glossary.equals(spec) && b.backendKey.equals(backendKey)) {
+            if (b != null && b.settings.equals(settings) && b.otherModels.equals(others) && b.glossary.equals(spec)
+                    && b.backendKey.equals(backendKey)) {
                 return b.quests;
             }
             TranslationScheduler scheduler;
@@ -237,8 +242,8 @@ public final class TranslatorService {
                 scheduler = new TranslationScheduler(engine.maxConcurrent());
                 backend = createBackend(engine, langs.targetLang());
             }
-            LineTranslator lines = new LineTranslator(backend, scheduler, c, () -> glossaries.current(spec), settings);
-            Built nb = new Built(backendKey, scheduler, backend, settings, spec, new QuestTextTranslator(lines));
+            LineTranslator lines = new LineTranslator(backend, scheduler, c, () -> glossaries.current(spec), settings, others);
+            Built nb = new Built(backendKey, scheduler, backend, settings, others, spec, new QuestTextTranslator(lines));
             built = nb;
             return nb.quests;
         }
@@ -278,6 +283,23 @@ public final class TranslatorService {
         }
         String m = e.api() == ServiceSettings.Api.OPENAI ? e.serverModel().strip() : "";
         return m.isEmpty() ? "external" : "external:" + m;
+    }
+
+    /**
+     * The other models whose saved translations are shown while the chosen one has none: the managed
+     * sizes, the largest first, then an own server's.
+     */
+    static List<String> otherModels(ServiceSettings.Engine e) {
+        List<String> out = new ArrayList<>();
+        for (String size : ModelCatalog.SIZES) {
+            out.add(0, ModelCatalog.modelId(size));
+        }
+        out.add("external");
+        if (!e.serverModel().isBlank()) {
+            out.add("external:" + e.serverModel().strip());
+        }
+        out.remove(cacheModel(e));
+        return List.copyOf(out);
     }
 
     /** Changes when the backend has to be recreated (for the managed server: restarted). */
