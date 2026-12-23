@@ -144,12 +144,12 @@ public final class Languages {
 
     /**
      * llama-server context per slot for translating into {@code code}: room for the prompt
-     * (≤ ~400 tokens in a whole modpack) plus a long line's output. 1024 for most languages,
+     * (~600 tokens with a long line and its context) plus its output. 2048 for most languages,
      * up to 8192 for Burmese. Costs little VRAM (2B: 2 slots x 8192 is ~200 MB more than x 1024).
      */
     public static int contextPerSlot(String code) {
         int need = (int) Math.ceil(512 + 512 * tokensPerChar(code));
-        int ctx = 1024;
+        int ctx = 2048;
         while (ctx < need && ctx < 8192) {
             ctx *= 2;
         }

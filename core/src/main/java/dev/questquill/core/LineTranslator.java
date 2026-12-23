@@ -7,6 +7,7 @@ import dev.questquill.core.engine.OutputTruncatedException;
 import dev.questquill.core.engine.TranslationBackend;
 import dev.questquill.core.glossary.GlossaryIndex;
 import dev.questquill.core.markup.CjkSpaces;
+import dev.questquill.core.markup.LegacyLine;
 import dev.questquill.core.markup.MarkedLine;
 import dev.questquill.core.markup.Markup;
 import dev.questquill.core.markup.MarkupException;
@@ -64,6 +65,9 @@ public final class LineTranslator {
     }
 
     private static final double RETRY_TEMPERATURE = 0.3;
+    /** Longer lines are translated paragraph by paragraph: the model loses track of their many tags. */
+    private static final int LONG_LINE_CHARS = 600;
+    private static final int PARAGRAPH_CONTEXT_CHARS = 300;
 
     private final TranslationBackend backend;
     private final TranslationScheduler scheduler;
@@ -250,6 +254,48 @@ public final class LineTranslator {
     }
 
     private CompletableFuture<Result> run(MarkedLine marked, String line, String context, Tag tag) {
+        return marked.source().length() > LONG_LINE_CHARS && splits(marked, line)
+                ? byParagraph(line, context, tag)
+                : whole(marked, line, context, tag);
+    }
+
+    /** A plain (not JSON) line of several paragraphs. */
+    private static boolean splits(MarkedLine marked, String line) {
+        return marked instanceof LegacyLine && LegacyLine.paragraphs(line).texts().size() > 1;
+    }
+
+    /**
+     * Each paragraph on its own, with the one before it as context. One that cannot be translated
+     * stays as it is or loses its styling without taking the others along.
+     */
+    private CompletableFuture<Result> byParagraph(String line, String context, Tag tag) {
+        LegacyLine.Paragraphs paragraphs = LegacyLine.paragraphs(line);
+        List<CompletableFuture<Result>> parts = new ArrayList<>();
+        String before = "";
+        for (String text : paragraphs.texts()) {
+            LegacyLine marked = LegacyLine.parse(text, settings.tagSyntax());
+            String plain = marked.plainText().strip();
+            if (plain.codePoints().noneMatch(Character::isLetter)
+                    || Languages.alreadyIn(plain, settings.sourceLang(), settings.targetLang())) {
+                parts.add(done(text, Outcome.PASSTHROUGH));
+                continue;
+            }
+            String around = context == null ? before : before.isEmpty() ? context : context + "\n" + before;
+            parts.add(whole(marked, text, around.isEmpty() ? null : around, tag));
+            before = plain.length() > PARAGRAPH_CONTEXT_CHARS ? plain.substring(0, PARAGRAPH_CONTEXT_CHARS) : plain;
+        }
+        return CompletableFuture.allOf(parts.toArray(CompletableFuture[]::new)).thenApply(v -> {
+            List<Result> results = parts.stream().map(CompletableFuture::join).toList();
+            if (results.stream().noneMatch(r -> r.outcome() == Outcome.TRANSLATED || r.outcome() == Outcome.STRIPPED)) {
+                return new Result(line, Outcome.ORIGINAL);
+            }
+            boolean all = results.stream().noneMatch(r -> r.outcome() == Outcome.STRIPPED || r.outcome() == Outcome.ORIGINAL);
+            return new Result(paragraphs.join(results.stream().map(Result::text).toList()),
+                    all ? Outcome.TRANSLATED : Outcome.STRIPPED);
+        });
+    }
+
+    private CompletableFuture<Result> whole(MarkedLine marked, String line, String context, Tag tag) {
         List<GlossaryEntry> terms = terms(marked);
         String sourceLang = promptSourceLang(marked.plainText());
         // names in their own tags, restored exactly afterwards (kept, or the official target name)
@@ -285,9 +331,15 @@ public final class LineTranslator {
                 });
     }
 
-    /** Last resort: the text without its inner styling; the original line if even that fails. */
+    /**
+     * Last resort: paragraph by paragraph if the line has several, else the text without its inner
+     * styling; the original line if even that fails.
+     */
     private CompletableFuture<Result> stripped(MarkedLine marked, String line, String sourceLang, String context,
                                                List<GlossaryEntry> terms, Tag tag) {
+        if (splits(marked, line)) {
+            return byParagraph(line, context, tag);
+        }
         if (marked.styledCount() == 0) {
             return done(line, Outcome.ORIGINAL);
         }

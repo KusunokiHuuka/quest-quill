@@ -132,8 +132,8 @@ public final class TranslationScheduler implements AutoCloseable {
     }
 
     /**
-     * {@code group} wants the work of {@code tag} too. If it is more urgent, a request still in
-     * the queue moves up, and later ones go there at once.
+     * {@code group} wants the work of {@code tag} too. If it is more urgent, its requests still in
+     * the queue move up, and later ones go there at once.
      */
     public void join(Tag tag, Priority priority, Object group) {
         synchronized (tag) {
@@ -142,12 +142,14 @@ public final class TranslationScheduler implements AutoCloseable {
                 return;
             }
             tag.priority = priority;
+            List<Job<?>> waiting = new ArrayList<>();
             for (Job<?> j : queue) {
                 if (j.tag == tag && queue.remove(j)) {
-                    add(j.at(priority));
-                    return; // one request at a time
+                    waiting.add(j);
                 }
             }
+            waiting.sort(null); // the queue's iterator has no order
+            waiting.forEach(j -> add(j.at(priority)));
         }
     }
 
@@ -159,7 +161,8 @@ public final class TranslationScheduler implements AutoCloseable {
         List<Job<?>> cancelled = new ArrayList<>();
         for (Job<?> j : queue) {
             synchronized (j.tag) {
-                if (j.tag.groups.remove(group) && j.tag.groups.isEmpty() && queue.remove(j)) {
+                j.tag.groups.remove(group); // already gone for the second job of the same work
+                if (j.tag.groups.isEmpty() && queue.remove(j)) {
                     cancelled.add(j);
                 }
             }

@@ -96,4 +96,29 @@ class TranslationSchedulerTest {
             assertThrows(CancellationException.class, () -> f.get(5, TimeUnit.SECONDS));
         }
     }
+
+    @Test
+    void severalJobsOfOneTagMoveAndCancelTogether() throws Exception {
+        try (TranslationScheduler s = new TranslationScheduler(1)) {
+            CompletableFuture<Void> gate = new CompletableFuture<>();
+            List<String> order = new CopyOnWriteArrayList<>();
+            s.submit(Priority.BATCH, null, () -> gate.thenApply(v -> "blocker"));
+            Thread.sleep(100);
+            CompletableFuture<String> other = s.submit(Priority.BATCH, "other", () -> record(order, "other"));
+            TranslationScheduler.Tag moved = new TranslationScheduler.Tag(Priority.BATCH, "chapter");
+            TranslationScheduler.Tag dropped = new TranslationScheduler.Tag(Priority.BATCH, "chapter");
+            CompletableFuture<?>[] kept = new CompletableFuture<?>[3];
+            for (int i = 0; i < 3; i++) {
+                String name = "p" + i;
+                kept[i] = s.submit(moved, () -> record(order, name));
+                s.submit(dropped, () -> record(order, "never"));
+            }
+            s.join(moved, Priority.INTERACTIVE, "quest");
+            assertEquals(3, s.cancelGroup("chapter"));
+            gate.complete(null);
+            CompletableFuture.allOf(kept).get(5, TimeUnit.SECONDS);
+            other.get(5, TimeUnit.SECONDS);
+            assertEquals(List.of("p0", "p1", "p2", "other"), order);
+        }
+    }
 }
