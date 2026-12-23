@@ -123,6 +123,58 @@ class LineTranslatorTest {
     }
 
     @Test
+    void askedAgainTriesUntilTheTranslationDiffers() throws Exception {
+        FakeBackend b = new FakeBackend(s -> "A", s -> "A", s -> "A", s -> "B", s -> "A", s -> "B", s -> "C");
+        LineTranslator t = translator(b);
+        assertEquals("A", run(t, "Hello").text());
+        assertEquals(new Result("B", Outcome.TRANSLATED), run(t, "Hello", true));
+        assertEquals("B", t.cached("Hello").orElseThrow());
+        // neither the one shown nor the one turned down before
+        assertEquals(new Result("C", Outcome.TRANSLATED), run(t, "Hello", true));
+        assertEquals(List.of(0.0, 0.3, 0.5, 0.7, 0.3, 0.5, 0.7), b.options.stream().map(o -> o.temperature()).toList());
+    }
+
+    @Test
+    void askedAgainWithNothingNewKeepsTheOldOne() throws Exception {
+        FakeBackend b = new FakeBackend(s -> "A");
+        LineTranslator t = translator(b);
+        run(t, "Hello");
+        assertEquals(new Result("A", Outcome.CACHED), run(t, "Hello", true));
+        assertEquals(4, b.calls(), "gives up after three");
+        assertEquals("A", t.cached("Hello").orElseThrow());
+    }
+
+    @Test
+    void askedAgainMayGoBackToOneTurnedDownWhenNothingElseComes() throws Exception {
+        FakeBackend b = new FakeBackend(s -> "A", s -> "B", s -> "A");
+        LineTranslator t = translator(b);
+        run(t, "Hello");
+        run(t, "Hello", true);
+        assertEquals(new Result("A", Outcome.TRANSLATED), run(t, "Hello", true));
+    }
+
+    @Test
+    void askedAgainNeverTradesTheStylingAway() throws Exception {
+        String line = "Smelt &airon&r now";
+        boolean[] broken = {false};
+        FakeBackend b = new FakeBackend(s -> broken[0] ? s.contains("<") ? "<1>壊れた" : "別の訳" : "今<1>鉄</1>を製錬する");
+        LineTranslator t = translator(b);
+        assertEquals("今&a鉄&rを製錬する", run(t, line).text());
+        broken[0] = true;
+        assertEquals(new Result("今&a鉄&rを製錬する", Outcome.CACHED), run(t, line, true));
+        assertFalse(t.failed(line));
+    }
+
+    @Test
+    void failedLinesAreCountedUntilTheyWork() throws Exception {
+        FakeBackend b = new FakeBackend(s -> "");
+        LineTranslator t = translator(b);
+        assertFalse(t.failed("Turn it on"), "not tried yet");
+        run(t, "Turn it on");
+        assertTrue(t.failed("Turn it on"));
+    }
+
+    @Test
     void passthroughNeverCallsTheModel() throws Exception {
         FakeBackend b = FakeBackend.identity();
         LineTranslator t = translator(b);

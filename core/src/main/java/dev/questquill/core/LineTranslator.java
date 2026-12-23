@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
@@ -65,6 +66,8 @@ public final class LineTranslator {
     }
 
     private static final double RETRY_TEMPERATURE = 0.3;
+    /** Asked again for another translation: at 0 the model gives the same one nearly every time. */
+    private static final double[] VARIED_TEMPERATURES = {0.3, 0.5, 0.7};
     /** Longer lines are translated paragraph by paragraph: the model loses track of their many tags. */
     private static final int LONG_LINE_CHARS = 600;
     private static final int PARAGRAPH_CONTEXT_CHARS = 300;
@@ -76,6 +79,8 @@ public final class LineTranslator {
     private final TranslatorSettings settings;
     private final String fingerprint;
     private final Map<String, Running> inflight = new ConcurrentHashMap<>();
+    /** Translations the player asked to replace this session, by cache key ({@link #another}). */
+    private final Map<String, Set<String>> turnedDown = new ConcurrentHashMap<>();
 
     /** A line being translated, and who wants it. */
     private record Running(CompletableFuture<Result> result, Tag tag) {
@@ -116,9 +121,14 @@ public final class LineTranslator {
         return cached(line).isEmpty() && !cache.isFailed(CacheKey.of(fingerprint, line));
     }
 
+    /** The model could not translate {@code line}: it is shown in the original. */
+    public boolean failed(String line) {
+        return cached(line).isEmpty() && cache.isFailed(CacheKey.of(fingerprint, line));
+    }
+
     /**
      * @param context reference text for the model (quest title, neighbouring lines); may be null
-     * @param force   ignore the cache and overwrite it with a new translation
+     * @param force   the player wants another translation than the cached one ({@link #another})
      */
     public CompletableFuture<Result> translate(String line, String context, Priority priority, Object group, boolean force) {
         Markup.Parsed p = Markup.parse(line, settings.tagSyntax());
@@ -154,7 +164,11 @@ public final class LineTranslator {
         }
         CompletableFuture<Result> work;
         try {
-            work = run(p.marked(), line, context, entry.tag());
+            Optional<TranslationCache.Entry> old = force ? cache.get(key) : Optional.empty();
+            old.ifPresent(o -> turnedDown.computeIfAbsent(key, k -> ConcurrentHashMap.newKeySet()).add(o.value()));
+            work = old.isPresent() || (force && cache.isFailed(key))
+                    ? another(p.marked(), line, context, entry.tag(), key, old.orElse(null), 0, null)
+                    : run(p.marked(), line, context, entry.tag(), 0);
         } catch (RuntimeException e) {
             work = CompletableFuture.failedFuture(e);
         }
@@ -253,10 +267,38 @@ public final class LineTranslator {
         return s.substring(a, b);
     }
 
-    private CompletableFuture<Result> run(MarkedLine marked, String line, String context, Tag tag) {
+    /**
+     * A translation that differs from {@code old} and, if possible, from every one the player
+     * turned down before; tries a few times, each one freer. An old one with its styling is not
+     * replaced by one without. Nothing new: the old one stays.
+     *
+     * @param old      the cached translation, or null when the line had failed
+     * @param fallback the best one so far that is only second choice, or null
+     */
+    private CompletableFuture<Result> another(MarkedLine marked, String line, String context, Tag tag, String key,
+                                              TranslationCache.Entry old, int attempt, Result fallback) {
+        return run(marked, line, context, tag, VARIED_TEMPERATURES[attempt]).thenCompose(r -> {
+            boolean styled = r.outcome() == Outcome.TRANSLATED;
+            if (styled && !turnedDown.getOrDefault(key, Set.of()).contains(r.text())) {
+                return CompletableFuture.completedFuture(r);
+            }
+            boolean usable = (old == null || !r.text().equals(old.value()))
+                    && (styled || (r.outcome() == Outcome.STRIPPED
+                    && (old == null || old.quality() == TranslationCache.Quality.STRIPPED)));
+            Result best = usable && (fallback == null || (styled && fallback.outcome() != Outcome.TRANSLATED)) ? r : fallback;
+            if (attempt + 1 < VARIED_TEMPERATURES.length) {
+                return another(marked, line, context, tag, key, old, attempt + 1, best);
+            }
+            return best != null ? CompletableFuture.completedFuture(best)
+                    : old != null ? done(old.value(), Outcome.CACHED) : done(line, Outcome.ORIGINAL);
+        });
+    }
+
+    /** @param temperature 0, or more for {@link #another} translation */
+    private CompletableFuture<Result> run(MarkedLine marked, String line, String context, Tag tag, double temperature) {
         return marked.source().length() > LONG_LINE_CHARS && splits(marked, line)
-                ? byParagraph(line, context, tag)
-                : whole(marked, line, context, tag);
+                ? byParagraph(line, context, tag, temperature)
+                : whole(marked, line, context, tag, temperature);
     }
 
     /** A plain (not JSON) line of several paragraphs. */
@@ -268,7 +310,7 @@ public final class LineTranslator {
      * Each paragraph on its own, with the one before it as context. One that cannot be translated
      * stays as it is or loses its styling without taking the others along.
      */
-    private CompletableFuture<Result> byParagraph(String line, String context, Tag tag) {
+    private CompletableFuture<Result> byParagraph(String line, String context, Tag tag, double temperature) {
         LegacyLine.Paragraphs paragraphs = LegacyLine.paragraphs(line);
         List<CompletableFuture<Result>> parts = new ArrayList<>();
         String before = "";
@@ -281,7 +323,7 @@ public final class LineTranslator {
                 continue;
             }
             String around = context == null ? before : before.isEmpty() ? context : context + "\n" + before;
-            parts.add(whole(marked, text, around.isEmpty() ? null : around, tag));
+            parts.add(whole(marked, text, around.isEmpty() ? null : around, tag, temperature));
             before = plain.length() > PARAGRAPH_CONTEXT_CHARS ? plain.substring(0, PARAGRAPH_CONTEXT_CHARS) : plain;
         }
         return CompletableFuture.allOf(parts.toArray(CompletableFuture[]::new)).thenApply(v -> {
@@ -295,7 +337,8 @@ public final class LineTranslator {
         });
     }
 
-    private CompletableFuture<Result> whole(MarkedLine marked, String line, String context, Tag tag) {
+    private CompletableFuture<Result> whole(MarkedLine marked, String line, String context, Tag tag,
+                                            double temperature) {
         List<GlossaryEntry> terms = terms(marked);
         String sourceLang = promptSourceLang(marked.plainText());
         // names in their own tags, restored exactly afterwards (kept, or the official target name)
@@ -304,28 +347,28 @@ public final class LineTranslator {
         String prompt = prompt(names.source(), sourceLang, context, terms);
         int len = marked.source().length();
 
-        return call(prompt, len, 0, tag)
+        return call(prompt, len, temperature, tag)
                 .thenCompose(out -> {
                     Optional<String> ok = names.restore(out, true, cjkTarget()).flatMap(o -> rebuild(marked, o, true));
                     if (ok.isPresent()) {
                         return done(ok.get(), Outcome.TRANSLATED);
                     }
-                    return call(prompt, len, RETRY_TEMPERATURE, tag).thenCompose(out2 -> {
+                    return call(prompt, len, Math.max(RETRY_TEMPERATURE, temperature), tag).thenCompose(out2 -> {
                         Optional<String> ok2 = names.restore(out2, false, cjkTarget()).flatMap(o -> rebuild(marked, o, false));
                         if (ok2.isPresent()) {
                             return done(ok2.get(), Outcome.TRANSLATED);
                         }
                         if (!names.addsTags()) {
-                            return stripped(marked, line, sourceLang, context, terms, tag);
+                            return stripped(marked, line, sourceLang, context, terms, tag, temperature);
                         }
                         // the added name tags may be what got in the way: once more without them,
                         // styling kept (names that fill a whole styled run are still put back)
                         String plain = prompt(marked.source(), sourceLang, context, terms);
-                        return call(plain, len, 0, tag).thenCompose(out3 -> {
+                        return call(plain, len, temperature, tag).thenCompose(out3 -> {
                             Optional<String> ok3 = names.restore(out3, false, cjkTarget()).flatMap(o -> rebuild(marked, o, false));
                             return ok3.isPresent()
                                     ? done(ok3.get(), Outcome.TRANSLATED)
-                                    : stripped(marked, line, sourceLang, context, terms, tag);
+                                    : stripped(marked, line, sourceLang, context, terms, tag, temperature);
                         });
                     });
                 });
@@ -336,15 +379,15 @@ public final class LineTranslator {
      * styling; the original line if even that fails.
      */
     private CompletableFuture<Result> stripped(MarkedLine marked, String line, String sourceLang, String context,
-                                               List<GlossaryEntry> terms, Tag tag) {
+                                               List<GlossaryEntry> terms, Tag tag, double temperature) {
         if (splits(marked, line)) {
-            return byParagraph(line, context, tag);
+            return byParagraph(line, context, tag, temperature);
         }
         if (marked.styledCount() == 0) {
             return done(line, Outcome.ORIGINAL);
         }
         String stripped = prompt(marked.strippedSource(), sourceLang, context, terms);
-        return call(stripped, marked.strippedSource().length(), 0, tag)
+        return call(stripped, marked.strippedSource().length(), temperature, tag)
                 .thenApply(out -> rebuildStripped(marked, out)
                         .map(s -> new Result(s, Outcome.STRIPPED))
                         .orElseGet(() -> new Result(line, Outcome.ORIGINAL)));

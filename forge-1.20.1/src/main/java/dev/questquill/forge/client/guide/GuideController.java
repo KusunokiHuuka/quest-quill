@@ -175,7 +175,7 @@ public final class GuideController {
             dirtyPages.add(ref);
             dirtyNavigation.add(guideId);
             ui.notice(Component.translatable("questquill.msg.retranslating"));
-            submit(langs, jobs, qt, key, Priority.INTERACTIVE, true);
+            ui.submitOpen(langs, jobs, qt, key, true, this::onLineDone);
             return;
         }
         boolean missing = TranslateUi.anyMissing(jobs, qt.lineTranslator());
@@ -192,7 +192,7 @@ public final class GuideController {
         dirtyNavigation.add(guideId);
         dirtyPages.add(ref);
         if (action.translateMissing()) {
-            submit(langs, jobs, qt, key, Priority.INTERACTIVE, false);
+            ui.submitOpen(langs, jobs, qt, key, false, this::onLineDone);
         }
     }
 
@@ -266,24 +266,29 @@ public final class GuideController {
         dirtyNavigation.add(guideId);
         dirtyPages.add(new PageRef(guideId, gs.getCurrentPageId()));
         if (!missing) {
-            ui.notice(Component.translatable("questquill.msg.guide_done", name));
+            ui.notice(TranslateUi.withUntranslated(Component.translatable("questquill.msg.guide_done", name), untranslated(parts)));
             return;
         }
         int run = ui.startBatch(group);
         ui.notice(Component.translatable("questquill.msg.guide_started", name, pages.size(),
                 TranslateUi.BATCH_KEY.getTranslatedKeyMessage()));
         CompletableFuture.allOf(parts.stream()
-                        .map(p -> submit(p.langs(), p.jobs(), p.qt(), group, Priority.BATCH, false))
+                        .map(p -> ui.submit(p.langs(), p.jobs(), p.qt(), group, Priority.BATCH, false, this::onLineDone))
                         .toArray(CompletableFuture[]::new))
                 .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
                     if (ui.finishBatch(group, run) && err == null) {
-                        ui.notice(Component.translatable("questquill.msg.guide_finished", name));
+                        ui.notice(TranslateUi.withUntranslated(
+                                Component.translatable("questquill.msg.guide_finished", name), untranslated(parts)));
                     }
                 }));
     }
 
     /** The pages of one source language in a whole-guide run. */
     private record Part(Langs langs, QuestTextTranslator qt, List<TranslateUi.Job> jobs) {
+    }
+
+    private static int untranslated(List<Part> parts) {
+        return parts.stream().mapToInt(p -> TranslateUi.untranslated(p.jobs(), p.qt().lineTranslator())).sum();
     }
 
     // ---- shared ----
@@ -335,15 +340,12 @@ public final class GuideController {
         return out;
     }
 
-    private CompletableFuture<Void> submit(Langs langs, List<TranslateUi.Job> jobs, QuestTextTranslator qt, Object group,
-                                           Priority priority, boolean force) {
-        return ui.submit(langs, jobs, qt, group, priority, force, owner -> {
-            if (owner instanceof TitleRef t) {
-                dirtyNavigation.add(t.guideId());
-            } else {
-                dirtyPages.add((PageRef) owner);
-            }
-        });
+    private void onLineDone(Object owner) {
+        if (owner instanceof TitleRef t) {
+            dirtyNavigation.add(t.guideId());
+        } else {
+            dirtyPages.add((PageRef) owner);
+        }
     }
 
     /** Rebuilds the guide's navigation tree, so the sidebar shows the titles as they are now. */

@@ -1,5 +1,8 @@
 package dev.questquill.core.runtime;
 
+import dev.questquill.core.engine.BackendException;
+import dev.questquill.core.engine.Problem;
+
 import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.URI;
@@ -15,6 +18,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
+import java.util.regex.Pattern;
 
 /** One {@code llama-server} child process on a free localhost port. */
 public final class LlamaServerProcess implements AutoCloseable {
@@ -27,6 +31,9 @@ public final class LlamaServerProcess implements AutoCloseable {
      */
     public record Options(int contextSize, int parallel, int gpuLayers, boolean lowPriority) {
     }
+
+    private static final Pattern OUT_OF_MEMORY = Pattern.compile(
+            "(failed|unable) to allocate (?!\\S+ MB of pinned)|out of memory|OutOf(Device|Host)Memory");
 
     private final Process process;
     private final URI baseUri;
@@ -75,7 +82,12 @@ public final class LlamaServerProcess implements AutoCloseable {
         // Linux/macOS builds load their shared libraries from the same folder
         env.merge("LD_LIBRARY_PATH", dir, (old, add) -> add + java.io.File.pathSeparator + old);
         env.merge("DYLD_LIBRARY_PATH", dir, (old, add) -> add + java.io.File.pathSeparator + old);
-        Process p = pb.start();
+        Process p;
+        try {
+            p = pb.start();
+        } catch (IOException e) {
+            throw new BackendException(Problem.BLOCKED, "could not run " + exe + ": " + e.getMessage(), e);
+        }
         LlamaServerProcess server = new LlamaServerProcess(p, URI.create("http://127.0.0.1:" + port + "/"), log);
         try {
             server.awaitHealthy(timeout, cancelled);
@@ -91,7 +103,8 @@ public final class LlamaServerProcess implements AutoCloseable {
         long deadline = System.nanoTime() + timeout.toNanos();
         while (System.nanoTime() < deadline) {
             if (!process.isAlive()) {
-                throw new IOException("llama-server exited with code " + process.exitValue() + ": " + logTail());
+                throw new BackendException(outOfMemory() ? Problem.OUT_OF_MEMORY : Problem.START_FAILED,
+                        "llama-server exited with code " + process.exitValue() + ": " + logTail(), null);
             }
             if (cancelled.getAsBoolean()) {
                 throw new IOException("cancelled while starting llama-server");
@@ -115,7 +128,8 @@ public final class LlamaServerProcess implements AutoCloseable {
                 throw new IOException("interrupted while starting llama-server");
             }
         }
-        throw new IOException("llama-server did not become ready within " + timeout.toSeconds() + " s: " + logTail());
+        throw new BackendException(outOfMemory() ? Problem.OUT_OF_MEMORY : Problem.START_FAILED,
+                "llama-server did not become ready within " + timeout.toSeconds() + " s: " + logTail(), null);
     }
 
     /** Last lines of the server log, for error messages. */
@@ -126,6 +140,23 @@ public final class LlamaServerProcess implements AutoCloseable {
         } catch (IOException | RuntimeException e) {
             return "(see " + log + ")";
         }
+    }
+
+    /** The server's log says it ran out of memory (GPU or RAM). For a server that failed. */
+    boolean outOfMemory() {
+        try {
+            return saysOutOfMemory(Files.readString(log, StandardCharsets.ISO_8859_1));
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    /**
+     * As llama.cpp puts it: "failed to allocate Vulkan0 buffer of size", "ErrorOutOfDeviceMemory",
+     * "CUDA error: out of memory", "unable to allocate CPU buffer".
+     */
+    static boolean saysOutOfMemory(String log) {
+        return OUT_OF_MEMORY.matcher(log).find();
     }
 
     public URI baseUri() {

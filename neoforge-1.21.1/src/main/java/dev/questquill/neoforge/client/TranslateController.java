@@ -41,7 +41,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 
 /**
  * FTB Quests glue: the translate keys in the quest book and refreshing it when translations
@@ -218,7 +217,7 @@ public final class TranslateController {
             QuestTextHook.setState(questId, DisplayState.TRANSLATED);
             dirtyObjects.add(questId);
             notice(Component.translatable("questquill.msg.retranslating"));
-            submit(langs, fields, qt, questId, Priority.INTERACTIVE, true);
+            submitOpen(langs, fields, qt, questId, true);
             return;
         }
         boolean missing = TranslateUi.anyMissing(jobs(fields), qt.lineTranslator());
@@ -237,7 +236,7 @@ public final class TranslateController {
         QuestTextHook.setState(questId, action.next());
         dirtyObjects.add(questId);
         if (action.translateMissing()) {
-            submit(langs, fields, qt, questId, Priority.INTERACTIVE, false);
+            submitOpen(langs, fields, qt, questId, false);
         }
     }
 
@@ -284,16 +283,19 @@ public final class TranslateController {
         }
         dirtyAll = true;
         if (!missing) {
-            notice(Component.translatable("questquill.msg.chapter_done", chapter.getTitle()));
+            notice(TranslateUi.withUntranslated(Component.translatable("questquill.msg.chapter_done", chapter.getTitle()),
+                    TranslateUi.untranslated(jobs(fields), qt.lineTranslator())));
             return;
         }
         int run = ui.startBatch(new ChapterGroup(chapterId));
         notice(Component.translatable("questquill.msg.chapter_started", chapter.getTitle(), chapter.getQuests().size(),
                 CHAPTER_KEY.getTranslatedKeyMessage()));
-        submit(langs, fields, qt, new ChapterGroup(chapterId), Priority.BATCH, false)
+        ui.submit(langs, jobs(fields), qt, new ChapterGroup(chapterId), Priority.BATCH, false, this::onLineDone)
                 .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
                     if (ui.finishBatch(new ChapterGroup(chapterId), run) && err == null) {
-                        notice(Component.translatable("questquill.msg.chapter_finished", chapter.getTitle()));
+                        notice(TranslateUi.withUntranslated(
+                                Component.translatable("questquill.msg.chapter_finished", chapter.getTitle()),
+                                TranslateUi.untranslated(jobs(fields), qt.lineTranslator())));
                     }
                 }));
     }
@@ -483,8 +485,11 @@ public final class TranslateController {
         return out;
     }
 
-    private CompletableFuture<Void> submit(Langs langs, List<Field> fields, QuestTextTranslator qt,
-                                           Object group, Priority priority, boolean force) {
-        return ui.submit(langs, jobs(fields), qt, group, priority, force, owner -> dirtyObjects.add((Long) owner));
+    private void submitOpen(Langs langs, List<Field> fields, QuestTextTranslator qt, long questId, boolean force) {
+        ui.submitOpen(langs, jobs(fields), qt, questId, force, this::onLineDone);
+    }
+
+    private void onLineDone(Object owner) {
+        dirtyObjects.add((Long) owner);
     }
 }

@@ -55,6 +55,7 @@ import java.util.Locale;
  * {@code config} (the settings screen, from the title screen; run it with its own
  * {@code devtest.home}: it deletes the saved translations), {@code wrap} (Japanese line breaks)
  * or {@code guide} (a GuideME guide, see {@link GuideScript}).
+ * {@code again}: G, Ctrl+G twice, then Ctrl+G with a server that is not there.
  */
 public final class DevTest {
     private static final Logger LOG = LogUtils.getLogger();
@@ -153,6 +154,10 @@ public final class DevTest {
             runP4(mc);
             return;
         }
+        if (script.equals("again")) {
+            runAgain(mc);
+            return;
+        }
         if (questIndex >= quests.size()) {
             finish(mc);
             return;
@@ -213,6 +218,74 @@ public final class DevTest {
                 step = 0;
                 questIndex++;
                 wait = 10;
+            }
+            default -> throw new IllegalStateException();
+        }
+    }
+
+    // ---- "again": Ctrl+G gives other translations; a server that is not there is explained ----
+
+    private List<String> textBefore;
+
+    private void runAgain(Minecraft mc) {
+        Quest q = quests.get(0);
+        switch (step) {
+            case 0 -> {
+                ClientQuestFile.openBookToQuestObject(q.id);
+                step = 1;
+                wait = 40;
+            }
+            case 1 -> {
+                press(mc, 0);
+                step = 2;
+                waited = 0;
+                wait = 5;
+            }
+            case 2, 3, 4 -> {
+                if (awaitIdle()) {
+                    return;
+                }
+                List<String> text = new ArrayList<>();
+                text.add(q.getTitle().getString());
+                q.getDescription().forEach(c -> text.add(c.getString()));
+                dump(step == 2 ? "AFTER G" : "AFTER CTRL+G " + (step - 2), q);
+                if (step > 2) {
+                    check("Ctrl+G " + (step - 2) + " changed the text", !text.equals(textBefore));
+                }
+                textBefore = text;
+                shot(mc, label + "-again-" + (step - 2));
+                if (step == 4) {
+                    dev.questquill.forge.TranslateConfig.SERVER_URL.set("http://127.0.0.1:9");
+                    dev.questquill.forge.TranslateConfig.MODE.set(dev.questquill.forge.TranslateConfig.Mode.EXTERNAL);
+                }
+                press(mc, GLFW.GLFW_MOD_CONTROL);
+                step++;
+                waited = 0;
+                wait = 5;
+            }
+            case 5 -> {
+                if (awaitIdle()) {
+                    return;
+                }
+                step = 6;
+                wait = 10;
+            }
+            case 6 -> {
+                Object error;
+                try {
+                    var f = TranslateUi.class.getDeclaredField("error");
+                    f.setAccessible(true);
+                    error = f.get(ui);
+                } catch (ReflectiveOperationException e) {
+                    throw new IllegalStateException(e);
+                }
+                String shown = error == null ? "" : ((net.minecraft.network.chat.Component) error).getString();
+                report.add("error shown: " + shown);
+                check("the error names the server", shown.contains("http://127.0.0.1:9") && !shown.contains("questquill."));
+                shot(mc, label + "-again-3-no-server");
+                dev.questquill.forge.TranslateConfig.MODE.set(dev.questquill.forge.TranslateConfig.Mode.MANAGED);
+                dev.questquill.forge.TranslateConfig.SERVER_URL.set("http://127.0.0.1:8080");
+                finish(mc);
             }
             default -> throw new IllegalStateException();
         }

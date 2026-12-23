@@ -3,6 +3,7 @@ package dev.questquill.core.runtime;
 import dev.questquill.core.engine.BackendException;
 import dev.questquill.core.engine.GenerationOptions;
 import dev.questquill.core.engine.LlamaServerBackend;
+import dev.questquill.core.engine.Problem;
 import dev.questquill.core.engine.TranslationBackend;
 import dev.questquill.core.prompt.PfmlPrompt;
 
@@ -10,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Executor;
@@ -130,15 +132,34 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
     public CompletableFuture<String> complete(String prompt, GenerationOptions options) {
         return ready().thenCompose(r -> {
             inflight.incrementAndGet();
-            return r.backend.complete(prompt, options).whenComplete((s, err) -> {
+            return r.backend.complete(prompt, options).handle((s, err) -> {
                 inflight.decrementAndGet();
                 lastUsed = System.nanoTime();
-                if (err != null && !r.process.isAlive()) {
+                if (err == null) {
+                    return s;
+                }
+                Throwable cause = err instanceof CompletionException && err.getCause() != null ? err.getCause() : err;
+                CompletionException failure = new CompletionException(own(r.process, cause));
+                if (!r.process.isAlive()) {
                     LOG.warning("llama-server died: " + r.process.logTail());
                     stop(r);
                 }
+                throw failure;
             });
         });
+    }
+
+    /** The advice for a server of the player's own does not fit the one run here. */
+    private static Throwable own(LlamaServerProcess process, Throwable cause) {
+        if (!(cause instanceof BackendException b)) {
+            return cause;
+        }
+        return switch (b.problem()) {
+            case CONNECT -> new BackendException(process.outOfMemory() ? Problem.OUT_OF_MEMORY : Problem.STOPPED,
+                    "llama-server is gone: " + b.getMessage(), b);
+            case LOADING, SERVER_ERROR, BAD_RESPONSE -> new BackendException(b.getMessage(), b.getCause());
+            default -> cause;
+        };
     }
 
     /** Starts the server ahead of the first request (e.g. when the quest book opens). */
@@ -198,17 +219,23 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
             if (closed) {
                 throw new BackendException("translation engine is shut down");
             }
-            if (bytes > 0) {
-                checkDiskSpace(bytes);
-            }
             int stopped = registry.cleanupStale();
             if (stopped > 0) {
                 LOG.info("stopped " + stopped + " llama-server(s) left by a crashed game");
             }
             RuntimeInstaller.Listener listener = (step, what, done, total) ->
                     status = new Status(Phase.valueOf(step.name()), what, done, total);
-            Path exe = installer.installRuntime(config.runtime(), listener, () -> closed);
-            Path model = installer.installModel(config.model(), listener, () -> closed);
+            Path exe;
+            Path model;
+            try {
+                if (bytes > 0) {
+                    checkDiskSpace(bytes);
+                }
+                exe = installer.installRuntime(config.runtime(), listener, () -> closed);
+                model = installer.installModel(config.model(), listener, () -> closed);
+            } catch (IOException e) {
+                throw notInstalled(e);
+            }
 
             status = new Status(Phase.STARTING, config.model().fileName(), 0, 0);
             LlamaServerProcess.Options o = config.options();
@@ -238,15 +265,49 @@ public final class ManagedServerBackend implements TranslationBackend, AutoClose
         }
     }
 
+    private Path home() {
+        return installer.modelFile(config.model()).getParent().getParent();
+    }
+
     private void checkDiskSpace(long bytes) throws IOException {
-        Path home = installer.modelFile(config.model()).getParent().getParent();
+        Path home = home();
         java.nio.file.Files.createDirectories(home);
         long free = java.nio.file.Files.getFileStore(home).getUsableSpace();
         long need = bytes + (bytes / 10) + (200L << 20);
         if (free < need) {
-            throw new IOException("not enough disk space in " + home + ": " + (need >> 20) + " MB needed, "
-                    + (free >> 20) + " MB free");
+            throw diskFull(home, need, free, null);
         }
+    }
+
+    private static BackendException diskFull(Path home, long need, long free, IOException cause) {
+        return new BackendException(Problem.DISK_FULL, "not enough disk space in " + home + ": " + (need >> 20)
+                + " MB needed, " + (free >> 20) + " MB free", cause, gigabytes(need - free), home.toString());
+    }
+
+    /** Rounded up, so that freeing this much is enough: "0.1 GB", "2.4 GB". */
+    static String gigabytes(long bytes) {
+        return String.format(Locale.ROOT, "%.1f GB", Math.ceil(bytes * 10.0 / (1L << 30)) / 10);
+    }
+
+    /** What kept the engine's files from being installed. */
+    private BackendException notInstalled(IOException e) {
+        String message = "could not install the translation engine: " + e.getMessage();
+        if (e instanceof Downloader.ChecksumException) {
+            return new BackendException(Problem.BAD_DOWNLOAD, message, e);
+        }
+        Path home = home();
+        try {
+            // the disk filled up while downloading: the system's own message is in its language
+            long free = java.nio.file.Files.getFileStore(home).getUsableSpace();
+            if (free < 50L << 20) {
+                return diskFull(home, bytesToDownload() + (200L << 20), free, e);
+            }
+        } catch (IOException ignored) {
+            // cannot tell
+        }
+        return e instanceof Downloader.DownloadException
+                ? new BackendException(Problem.DOWNLOAD, message, e)
+                : new BackendException(Problem.FILES, message, e, home.toString());
     }
 
     private static void awaitPreviousShutdown() {

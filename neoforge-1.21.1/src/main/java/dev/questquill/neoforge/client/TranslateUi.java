@@ -30,13 +30,12 @@ import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
 import java.io.IOException;
-import java.net.ConnectException;
-import java.net.http.HttpConnectTimeoutException;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -52,7 +51,8 @@ import java.util.function.Predicate;
 public final class TranslateUi {
     private static final Logger LOG = LogUtils.getLogger();
     private static final long NOTICE_MS = 4000;
-    private static final long ERROR_MS = 10000;
+    /** Long enough to read what to do about it. */
+    private static final long ERROR_MS = 30000;
     private static final int ANY_MODIFIER = GLFW.GLFW_MOD_SHIFT | GLFW.GLFW_MOD_CONTROL | GLFW.GLFW_MOD_ALT | GLFW.GLFW_MOD_SUPER;
 
     public static final KeyMapping TRANSLATE_KEY = new KeyMapping("key.questquill.translate",
@@ -102,7 +102,10 @@ public final class TranslateUi {
     private Component notice;
     private long noticeUntil;
     private Component error;
+    /** Set when the error is first drawn (0 until then), so one that came while no book was open is still seen. */
     private long errorUntil;
+    /** The error is about translating: gone when the player tries again. */
+    private boolean translatingFailed;
 
     public TranslateUi(TranslatorService service) {
         this.service = service;
@@ -188,8 +191,13 @@ public final class TranslateUi {
         if (notice != null && now < noticeUntil) {
             lines.add(notice);
         }
-        if (error != null && now < errorUntil) {
-            lines.add(error);
+        if (error != null) {
+            if (errorUntil == 0) {
+                errorUntil = now + ERROR_MS;
+            }
+            if (now < errorUntil) {
+                lines.add(error);
+            }
         }
         if (lines.isEmpty()) {
             return;
@@ -241,7 +249,15 @@ public final class TranslateUi {
 
     public void error(Component c) {
         error = c.copy().withStyle(ChatFormatting.RED);
-        errorUntil = Util.getMillis() + ERROR_MS;
+        errorUntil = 0;
+        translatingFailed = false;
+    }
+
+    private void clearTranslatingError() {
+        if (translatingFailed) {
+            error = null;
+            translatingFailed = false;
+        }
     }
 
     // ---- progress ----
@@ -269,6 +285,7 @@ public final class TranslateUi {
         total = 0;
         done = 0;
         failedGroups.clear();
+        clearTranslatingError();
     }
 
     public boolean batchRunning(Object group) {
@@ -365,7 +382,45 @@ public final class TranslateUi {
         return jobs.stream().anyMatch(j -> j.lines().stream().anyMatch(lines::missing));
     }
 
+    /** How many lines the model could not translate: they are shown in the original. */
+    public static int untranslated(List<Job> jobs, LineTranslator lines) {
+        return (int) jobs.stream().flatMap(j -> j.lines().stream()).filter(lines::failed).count();
+    }
+
+    /** {@code done}, plus how many lines stayed in the original, if any. */
+    public static Component withUntranslated(Component done, int untranslated) {
+        return untranslated == 0 ? done : Component.translatable("questquill.msg.with_untranslated", done, untranslated);
+    }
+
     // ---- sending ----
+
+    /**
+     * {@link #submit} for the open quest or page (G; {@code force}: Ctrl+G). Afterwards says when
+     * something stayed in the original, or when translating again gave nothing new.
+     */
+    public void submitOpen(Langs langs, List<Job> jobs, QuestTextTranslator qt, Object group, boolean force,
+                           Consumer<Object> onLineDone) {
+        LineTranslator lines = qt.lineTranslator();
+        List<Optional<String>> before = force ? cached(jobs, lines) : List.of();
+        int myEpoch = epoch;
+        submit(langs, jobs, qt, group, Priority.INTERACTIVE, force, onLineDone)
+                .whenComplete((v, err) -> Minecraft.getInstance().execute(() -> {
+                    if (err != null || myEpoch != epoch) {
+                        return;
+                    }
+                    int untranslated = untranslated(jobs, lines);
+                    if (untranslated > 0) {
+                        notice(Component.translatable("questquill.msg.untranslated", untranslated,
+                                RETRANSLATE_KEY.getTranslatedKeyMessage()));
+                    } else if (force && before.equals(cached(jobs, lines))) {
+                        notice(Component.translatable("questquill.msg.retranslated_same"));
+                    }
+                }));
+    }
+
+    private static List<Optional<String>> cached(List<Job> jobs, LineTranslator lines) {
+        return jobs.stream().flatMap(j -> j.lines().stream()).map(lines::cached).toList();
+    }
 
     /**
      * Builds the name glossary if needed (the glossary is not in the cache key, so nothing may be
@@ -381,6 +436,7 @@ public final class TranslateUi {
         Integer batchRun = runningBatches.get(group);
         preparing++;
         failedGroups.remove(group);
+        clearTranslatingError();
         service.prepareGlossary(langs).whenComplete((g, gErr) -> Minecraft.getInstance().execute(() -> {
             if (myEpoch != epoch) {
                 all.complete(null); // logged out or the config changed meanwhile
@@ -441,18 +497,17 @@ public final class TranslateUi {
         if (e instanceof CancellationException) {
             return;
         }
-        if (failedGroups.add(group)) {
-            LOG.warn("Translation failed", e);
-            // the server is likely down: drop what is still queued instead of failing one by one
-            service.cancel(group);
+        if (!failedGroups.add(group)) {
+            return; // the first one says why
         }
-        if (service.managed() != null) {
-            error(Component.translatable("questquill.error.engine", rootMessage(e)));
-        } else if (isConnectionError(e)) {
-            error(Component.translatable("questquill.error.connect", TranslateConfig.SERVER_URL.get()));
-        } else {
-            error(Component.translatable("questquill.error.failed", rootMessage(e)));
-        }
+        LOG.warn("Translation failed", e);
+        // the server is likely down: drop what is still queued instead of failing one by one
+        service.cancel(group);
+        error(BackendException.known(e)
+                .map(b -> Component.translatable(b.problem().translationKey(), b.args()))
+                .orElseGet(() -> Component.translatable("questquill.error.failed", rootMessage(e))));
+        translatingFailed = true;
+        notice = null; // "Retranslating..." no longer holds
     }
 
     // ---- helpers ----
@@ -468,15 +523,6 @@ public final class TranslateUi {
             t = t.getCause();
         }
         return t;
-    }
-
-    private static boolean isConnectionError(Throwable t) {
-        for (Throwable c = t; c != null; c = c.getCause()) {
-            if (c instanceof ConnectException || c instanceof HttpConnectTimeoutException) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public static String rootMessage(Throwable t) {
