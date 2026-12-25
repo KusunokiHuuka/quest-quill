@@ -163,6 +163,14 @@ public final class DevTest {
             BookScript.runDownload(this, mc);
             return;
         }
+        if (script.equals("update")) {
+            runUpdate(mc);
+            return;
+        }
+        if (script.equals("pack")) {
+            runPack(mc);
+            return;
+        }
         if (script.equals("again")) {
             runAgain(mc);
             return;
@@ -308,6 +316,104 @@ public final class DevTest {
                 finish(mc);
             }
             default -> throw new IllegalStateException();
+        }
+    }
+
+    // ---- "pack": the pack's own translation has characters the game cannot draw ----
+
+    /** Puts the text into the loaded table of the target language, as if a resource pack had it. */
+    @SuppressWarnings("unchecked")
+    private static void usePackText(Quest q, String title, String description) {
+        try {
+            var f = dev.questquill.forge.client.QuestLang.class.getDeclaredField("TABLES");
+            f.setAccessible(true);
+            var tables = (java.util.Map<String, java.util.concurrent.CompletableFuture<java.util.Map<String, String>>>) f.get(null);
+            String locale = QuestTextHook.targetLocale();
+            dev.questquill.forge.client.QuestLang.table(locale);
+            java.util.Map<String, String> table = new java.util.HashMap<>(tables.get(locale).join());
+            table.put(dev.questquill.forge.client.QuestLang.keyOf(q.getRawTitle()), title);
+            table.put(q.getRawDescription().stream().map(dev.questquill.forge.client.QuestLang::keyOf)
+                    .filter(java.util.Objects::nonNull).findFirst().orElseThrow(), description);
+            tables.put(locale, java.util.concurrent.CompletableFuture.completedFuture(table));
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** A quest with a title and a description, and zero width spaces in the pack's translation of both. */
+    private void runPack(Minecraft mc) {
+        Quest q = quests.get(1); // the first one may have an override left by p4
+        switch (step) {
+            case 0 -> {
+                usePackText(q, "クラ\u200B\u200Bフトの説明", "Extended Crafting: E\u200B\u200Bxpanded Reforked を使用\u2060します。");
+                QuestTextHook.setState(q.id, dev.questquill.core.display.DisplayState.DEFAULT);
+                q.clearCachedData();
+                ClientQuestFile.openBookToQuestObject(q.id);
+                step = 1;
+                wait = 40;
+            }
+            case 1 -> {
+                dump("PACK", q);
+                shot(mc, label + "-pack-0");
+                check("the pack's title without zero width spaces", "クラフトの説明".equals(q.getTitle().getString()));
+                check("the pack's description without zero width spaces",
+                        q.getDescription().stream().map(net.minecraft.network.chat.Component::getString).anyMatch("Extended Crafting: Expanded Reforked を使用します。"::equals));
+                QuestTextHook.setState(q.id, dev.questquill.core.display.DisplayState.ORIGINAL);
+                q.clearCachedData();
+                ClientQuestFile.openBookToQuestObject(q.id);
+                step = 2;
+                wait = 20;
+            }
+            case 2 -> {
+                dump("ORIGINAL (state " + QuestTextHook.state(q.id) + ")", q);
+                shot(mc, label + "-pack-1-original");
+                check("the original is not the pack's text", !q.getTitle().getString().contains("クラフトの説明")
+                        && q.getDescription().stream().map(net.minecraft.network.chat.Component::getString).noneMatch(l -> l.contains("Reforked")));
+                finish(mc);
+            }
+            default -> throw new IllegalStateException();
+        }
+    }
+
+    // ---- "update": a newer version is out (run with -Pupdate_json_url=<a test file with one>) ----
+
+    private void runUpdate(Minecraft mc) {
+        switch (step) {
+            case 0 -> {
+                TranslateConfig.UPDATE_NOTICE.set(false);
+                step = 1;
+                wait = 160;
+            }
+            case 1 -> {
+                var mod = net.minecraftforge.fml.ModList.get().getModContainerById("questquill").orElseThrow().getModInfo();
+                report.add("loader's answer: " + net.minecraftforge.fml.VersionChecker.getResult(mod));
+                check("nothing said while the setting is off", updateMessages(mc).isEmpty());
+                TranslateConfig.UPDATE_NOTICE.set(true);
+                step = 2;
+                wait = 160;
+            }
+            case 2 -> {
+                List<net.minecraft.network.chat.Component> said = updateMessages(mc);
+                said.forEach(c -> report.add("  " + c.getString() + " -> " + c.getSiblings().get(c.getSiblings().size() - 1).getStyle().getClickEvent()));
+                check("said once", said.size() == 1);
+                shot(mc, label + "-update");
+                step = 3;
+                wait = 20;
+            }
+            default -> finish(mc);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<net.minecraft.network.chat.Component> updateMessages(Minecraft mc) {
+        try {
+            var f = net.minecraft.client.gui.components.ChatComponent.class.getDeclaredField("allMessages");
+            f.setAccessible(true);
+            return ((List<net.minecraft.client.GuiMessage>) f.get(mc.gui.getChat())).stream()
+                    .map(net.minecraft.client.GuiMessage::content)
+                    .filter(c -> c.getString().startsWith("[Quest Quill] Version ")).toList();
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
         }
     }
 

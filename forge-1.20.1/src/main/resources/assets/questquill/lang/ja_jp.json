@@ -83,6 +83,8 @@
   "questquill.configuration.autoShowCached.tooltip": "オン: 前に翻訳したクエストやガイドのページを自動で訳文表示します。オフ: このプレイ中に翻訳キーを押したものだけ訳文を表示します。",
   "questquill.configuration.showProgress": "画面外でも進み具合を表示",
   "questquill.configuration.showProgress.tooltip": "オン: クエストやガイドの画面を閉じている間も、章やガイド全体の翻訳とダウンロードの進み具合をゲーム画面の左上に表示し、終わったときや失敗したときに通知します。",
+  "questquill.configuration.updateNotice": "新しい版の通知",
+  "questquill.configuration.updateNotice.tooltip": "オン: Quest Quill の新しい版が出ると、ゲームを起動するたびに 1 回、チャット欄に英語でお知らせします。",
   "questquill.configuration.form": "日本語の文体",
   "questquill.configuration.form.POLITE": "です・ます",
   "questquill.configuration.form.PLAIN": "だ・である",

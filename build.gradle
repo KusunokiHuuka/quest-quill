@@ -2,3 +2,21 @@ subprojects {
     group = 'dev.questquill'
     version = rootProject.property('mod_version')
 }
+
+// Installed mods read update.json from the main branch to tell players about a newer version.
+tasks.register('checkUpdateJson') {
+    def json = file('update.json')
+    def version = mod_version
+    def games = [minecraft_version, forge_minecraft_version]
+    inputs.file json
+    doLast {
+        def promos = new groovy.json.JsonSlurper().parse(json, 'UTF-8').promos
+        games.each { game ->
+            ['latest', 'recommended'].each { kind ->
+                if (promos["${game}-${kind}" as String] != version) {
+                    throw new GradleException("update.json: ${game}-${kind} must be ${version} (mod_version)")
+                }
+            }
+        }
+    }
+}

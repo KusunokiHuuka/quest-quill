@@ -196,7 +196,9 @@ their Maven repositories). Client-only mod; `core` is shipped inside the mod jar
   server-side quest file or in edit mode; otherwise the editor would load Japanese text and save it
   into `en_us`.
 - Per field (title, subtitle, description, task/reward titles), in this order:
-  1. the pack's own text in the target locale wins (also when the game runs in another language);
+  1. the pack's own text in the target locale wins (also when the game runs in another language).
+     Zero width spaces in it are dropped for display (`InvisibleSpaces`, both ports): Minecraft's
+     font draws them as a box saying "ZWSP";
   2. otherwise the cached PLaMo translation of the source text (the quest file's fallback locale,
      normally `en_us`), line by line; lines not cached yet stay original;
   3. a quest switched to `ORIGINAL` shows the source text, official translations included, so `G`
@@ -342,6 +344,11 @@ Each quest object has a display state, kept in memory per game session:
   the engine's download are shown at the top left of the game screen (`RenderGuiEvent`), and their
   end or failure as a toast. Hidden with F1 and F3. Changing only this setting does not reset what
   runs (`TranslateConfig.translatingChanged`).
+- A newer version (`updateNotice`, default on): the loader's own update check (`updateJSONURL`)
+  reads `update.json` from the main branch at startup; `UpdateNotice` says what it found in the
+  chat, in English, with a link to the releases, once per game start and 5 s after joining a world.
+  `gradlew check` fails unless `update.json` names `mod_version`, and as players are told once it
+  is on main, the release follows the merge at once. Versions up to 0.4.1 do not look.
 - Small overlay at the bottom of the quest book (z 2500, above FTB's 2000 + tooltips): "翻訳中
   3/12", notices ("open a quest first", "edit mode"). On the first failure of a quest the rest of
   its queued lines are cancelled.
@@ -603,11 +610,15 @@ translation, screenshots again, presses `G` again, and writes what the book show
   from the copy.
 - `options.txt` (`lang:`), `config/questquill-client.toml` in `run/devtest` select the case.
 - Properties: `-Pdevtest.quests=<hex ids>`, `-Pdevtest.count=3`, `-Pdevtest.label=<name>`,
-  `-Pdevtest.script=quests|p4|again|book|download|config|guide|wrap` (`wrap`: Japanese text with English names through
+  `-Pdevtest.script=quests|p4|again|book|download|pack|update|config|guide|wrap` (`wrap`: Japanese text with English names through
   `Font.split` at many widths, at the title screen; `p4`: writes an override for the first quest, then
   `Ctrl+G`, `Shift+G` on the smallest chapter, again, and `Shift+G` start/stop on the biggest;
   `again`: `Ctrl+G` twice must change the text, then a server that is not there must be explained;
   give it a quest the pack has no translation for;
+  `pack`: a quest the pack translated, with zero width spaces in the text: none may be shown, and
+  `ORIGINAL` still shows the source;
+  `update`: the chat message about a newer version, and none while the setting is off
+  (`-Pupdate_json_url=http://127.0.0.1:<port>/update.json`, a file that names 9.9.9);
   `book`: the remaining chapters: asked, started, read and closed meanwhile, stopped, shown with
   another model chosen, two chapters to the end, edit mode in the middle, and the mod turned off;
   `download`: the engine's download with the book closed (`-Pdevtest.home` without a runtime);

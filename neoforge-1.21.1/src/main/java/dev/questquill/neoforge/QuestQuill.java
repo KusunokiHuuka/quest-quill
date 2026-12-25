@@ -10,6 +10,7 @@ import dev.questquill.neoforge.client.GlossaryLoader;
 import dev.questquill.neoforge.client.QuillConfigScreen;
 import dev.questquill.neoforge.client.TranslateController;
 import dev.questquill.neoforge.client.TranslateUi;
+import dev.questquill.neoforge.client.UpdateNotice;
 import dev.questquill.neoforge.client.guide.GuideSupport;
 import dev.questquill.neoforge.mixin.QuillMixinPlugin;
 import net.minecraft.client.Minecraft;
@@ -104,6 +105,8 @@ public final class QuestQuill {
         bus.addListener(ScreenEvent.Render.Post.class, ui::onScreenRender);
         bus.addListener(RenderGuiEvent.Post.class, e -> ui.onHudRender(e.getGuiGraphics()));
         bus.addListener(ClientTickEvent.Post.class, e -> ui.onTick());
+        UpdateNotice updates = new UpdateNotice();
+        bus.addListener(ClientTickEvent.Post.class, e -> updates.onTick());
         bus.addListener(ClientPlayerNetworkEvent.LoggingOut.class, e -> ui.resetProgress());
         bus.addListener(GameShuttingDownEvent.class, e -> service.close());
 

@@ -43,6 +43,7 @@ public final class TranslateConfig {
     public static final ForgeConfigSpec.ConfigValue<String> TARGET_LANGUAGE;
     public static final ForgeConfigSpec.BooleanValue AUTO_SHOW_CACHED;
     public static final ForgeConfigSpec.BooleanValue SHOW_PROGRESS;
+    public static final ForgeConfigSpec.BooleanValue UPDATE_NOTICE;
     public static final ForgeConfigSpec.EnumValue<Form> FORM;
     public static final ForgeConfigSpec.EnumValue<ItemNames> TRANSLATE_ITEM_NAMES;
     public static final ForgeConfigSpec.BooleanValue TRANSLATE_MOD_NAMES;
@@ -83,6 +84,11 @@ public final class TranslateConfig {
                         "in the corner of the game screen, and say when it is done.")
                 .translation("questquill.configuration.showProgress")
                 .define("showProgress", true);
+        UPDATE_NOTICE = b.comment(
+                        "Say in the chat, once per game start, when a newer version of Quest Quill is out.",
+                        "The mod loader looks it up; versionCheck in fml.toml turns that off for all mods.")
+                .translation("questquill.configuration.updateNotice")
+                .define("updateNotice", true);
         FORM = b.comment("Japanese only: POLITE (desu/masu) or PLAIN.")
                 .translation("questquill.configuration.form")
                 .defineEnum("form", Form.POLITE);
@@ -162,7 +168,7 @@ public final class TranslateConfig {
 
     /**
      * Whether a setting that matters to translations differs from the last call. Showing the
-     * progress does not: switching it must not stop a chapter being translated.
+     * progress or updates does not: switching it must not stop a chapter being translated.
      */
     public static boolean translatingChanged() {
         List<Object> now = List.of(ENABLED.get(), TARGET_LANGUAGE.get(), AUTO_SHOW_CACHED.get(), FORM.get(),
