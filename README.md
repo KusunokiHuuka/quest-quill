@@ -5,7 +5,7 @@
 FTB Quests のクエストと、GuideME のガイドブック（Applied Energistics 2 や Modern Industrialization などの説明書）を、ゲーム内でそのまま翻訳する Minecraft Mod です。
 翻訳には PFN の **PLaMo 3 Translate** をローカル環境（自分の PC 上）で動かして使うため、文章が外部のサービスに送信されることはありません。
 
-*Client-side Minecraft mod that translates FTB Quests and GuideME guides in-game using PLaMo 3 Translate locally. Nothing leaves your PC.*
+*Client-side Minecraft mod that translates FTB Quests and GuideME guides in-game using PLaMo 3 Translate locally. The text never leaves your PC.*
 
 ## 使い方
 
@@ -54,6 +54,7 @@ FTB Quests のクエストと、GuideME のガイドブック（Applied Energist
 ## 設定とデータの保存先
 
 - **設定変更**: ゲーム内の **Mods → Quest Quill → Config**、または `config/questquill-client.toml` から変更できます。
+- **新しい版の通知**: 新しい版が出ると、ゲームを起動するたびに 1 回、チャット欄に英語でお知らせします。設定の「新しい版の通知」で非表示にできます。新しい版の確認は、NeoForge / Forge の機能が起動時に GitHub のファイルを読み込んで行います（翻訳する文章などは送りません）。確認そのものを止めるには、`config/fml.toml` の `versionCheck` を `false` にしてください（ほかの Mod の確認も止まります）。
 - **上書き訳**: `config/questquill/overrides/<言語コード>.snbt`（例: `ja_jp.snbt`）に FTB Quests の言語ファイルと同じ書式で記述すると、公式訳・機械翻訳より優先して表示されます。1.20.1 では、クエストの ID を `config/ftbquests/quests/chapters/*.snbt` で確認してください（書き方はフォルダ内の README に記載）。
 - **訳文・モデル・エンジンの保存先**: 各インスタンスフォルダ内の `questquill/`（例: `Instances\パック名\questquill\`）です。Mod パックを削除すればすべて消え、PC のほかの場所にはファイルが残りません（モデルはパックごとにダウンロードします）。
   - NeoForge 版の v0.1.1 までは共通フォルダ（Windows では `%LOCALAPPDATA%\questquill`）に保存していました。v0.2.0 以降を初めて起動したインスタンスにモデルとエンジンを移行し、旧フォルダと旧キャッシュは自動で削除します。

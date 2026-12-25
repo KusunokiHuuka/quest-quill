@@ -8,6 +8,7 @@ import dev.ftb.mods.ftbquests.quest.task.Task;
 import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
 import dev.questquill.core.display.DisplayState;
+import dev.questquill.core.display.InvisibleSpaces;
 import dev.questquill.core.service.Langs;
 import dev.questquill.core.service.Overrides;
 import dev.questquill.core.service.TranslatorService;
@@ -29,7 +30,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <ol>
  *   <li>The player's own translation ({@link Overrides}, the whole field) wins.</li>
  *   <li>A line that is one lang key ({@link QuestLang}) with text in the target language is the
- *       pack's own translation: shown as it is, never machine translated.</li>
+ *       pack's own translation: shown as it is (without {@link InvisibleSpaces}), never machine
+ *       translated.</li>
  *   <li>Otherwise the cached PLaMo translation of the source text (the line itself, or a key's
  *       {@code en_us} text); lines not cached yet stay as they are.</li>
  *   <li>A quest switched to {@link DisplayState#ORIGINAL} shows the source text, also where the
@@ -134,7 +136,7 @@ public final class QuestTextHook {
         for (Line l : lines) {
             String shown = l.raw;
             if (l.official != null) {
-                shown = l.official;
+                shown = InvisibleSpaces.drop(l.official);
             } else if (lt != null && l.translatable()) {
                 Optional<String> t = lt.cached(l.source);
                 if (t.isPresent() && !t.get().equals(l.source)) {

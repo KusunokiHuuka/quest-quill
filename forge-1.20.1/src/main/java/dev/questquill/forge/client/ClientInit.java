@@ -95,6 +95,7 @@ public final class ClientInit {
         Events.on(ScreenEvent.Render.Post.class, ui::onScreenRender);
         Events.on(RenderGuiEvent.Post.class, e -> ui.onHudRender(e.getGuiGraphics()));
         Events.onClientTick(ui::onTick);
+        Events.onClientTick(new UpdateNotice()::onTick);
         Events.on(ClientPlayerNetworkEvent.LoggingOut.class, e -> ui.resetProgress());
         Events.on(GameShuttingDownEvent.class, e -> service.close());
 

@@ -11,6 +11,7 @@ import dev.ftb.mods.ftbquests.quest.translation.TranslationTable;
 import dev.questquill.core.LineTranslator;
 import dev.questquill.core.QuestTextTranslator;
 import dev.questquill.core.display.DisplayState;
+import dev.questquill.core.display.InvisibleSpaces;
 import dev.questquill.core.service.Langs;
 import dev.questquill.core.service.Overrides;
 import dev.questquill.core.service.TranslatorService;
@@ -24,6 +25,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.UnaryOperator;
 
 /**
  * Decides, for every quest text lookup on the client, what the quest book shows. Called by
@@ -33,8 +35,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * <p>Per field (title, subtitle, description, ...):
  * <ol>
  *   <li>The player's own translation ({@link Overrides}) wins, then the pack's own text in the
- *       target language. Both are shown even when the game runs in another language
- *       ({@code targetLanguage}).</li>
+ *       target language (without {@link InvisibleSpaces}). Both are shown even when the game runs
+ *       in another language ({@code targetLanguage}).</li>
  *   <li>Otherwise the cached PLaMo translation of the source text (the quest file's fallback
  *       locale, normally {@code en_us}), line by line; lines not cached yet stay original.</li>
  *   <li>A quest switched to {@link DisplayState#ORIGINAL} shows the source text, also where the
@@ -86,8 +88,7 @@ public final class QuestTextHook {
             if (o != null && o.contains(langs.targetLocale(), k)) {
                 return o.string(langs.targetLocale(), k);
             }
-            // the pack's table: FTB shows it by itself when the game runs in the target language
-            return langs.targetLocale().equals(locale) ? null : tables.get(langs.targetLocale()).getStringTranslation(k);
+            return packText(tables.get(langs.targetLocale()).getStringTranslation(k), InvisibleSpaces::drop, langs, locale);
         }
         if (!state.showsTranslation(auto)) {
             return null;
@@ -123,7 +124,7 @@ public final class QuestTextHook {
             if (o != null && o.contains(langs.targetLocale(), k)) {
                 return o.list(langs.targetLocale(), k);
             }
-            return langs.targetLocale().equals(locale) ? null : tables.get(langs.targetLocale()).getStringListTranslation(k);
+            return packText(tables.get(langs.targetLocale()).getStringListTranslation(k), InvisibleSpaces::drop, langs, locale);
         }
         if (!state.showsTranslation(auto)) {
             return null;
@@ -136,6 +137,16 @@ public final class QuestTextHook {
         @SuppressWarnings("unchecked")
         Optional<List<String>> out = r instanceof List<?> l ? Optional.of((List<String>) l) : null;
         return out;
+    }
+
+    /**
+     * The pack's own text, cleaned. {@code null} when FTB Quests shows just that by itself: the game
+     * runs in the target language and there was nothing to clean.
+     */
+    @Nullable
+    private static <T> Optional<T> packText(Optional<T> text, UnaryOperator<T> clean, Langs langs, String locale) {
+        Optional<T> shown = text.map(clean);
+        return langs.targetLocale().equals(locale) && shown.equals(text) ? null : shown;
     }
 
     // ---- shared with the key handler ----

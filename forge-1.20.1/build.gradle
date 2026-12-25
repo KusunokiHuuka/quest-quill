@@ -119,6 +119,7 @@ tasks.withType(JavaCompile).configureEach {
 processResources {
     def props = [
             mod_version      : project.version,
+            update_json_url  : update_json_url,
             minecraft_version: forge_minecraft_version,
             ftbquests_min_version: forge_ftbquests_min_version,
     ]
@@ -191,3 +192,5 @@ compatVersions.each { name, v ->
     }
     tasks.named('check') { dependsOn check }
 }
+
+tasks.named('check') { dependsOn ':checkUpdateJson' }

@@ -83,6 +83,8 @@
   "questquill.configuration.autoShowCached.tooltip": "On: quests and guide pages translated before open translated automatically. Off: only what you translate in this session shows translations.",
   "questquill.configuration.showProgress": "Show progress outside books",
   "questquill.configuration.showProgress.tooltip": "On: while no quest book or guide is open, the progress of a chapter, a whole guide or a download is shown at the top left of the game screen, and a notification says when it is done or failed.",
+  "questquill.configuration.updateNotice": "Notify about updates",
+  "questquill.configuration.updateNotice.tooltip": "On: when a newer version of Quest Quill is out, a chat message says so once per game start.",
   "questquill.configuration.form": "Japanese tone",
   "questquill.configuration.form.POLITE": "Polite (desu/masu)",
   "questquill.configuration.form.PLAIN": "Plain (da/dearu)",

@@ -8,6 +8,7 @@ version = "${mod_version}"
 displayName = "Quest Quill"
 authors = "KusunokiHuuka"
 logoFile = "questquill.png"
+updateJSONURL = "${update_json_url}"
 description = '''
 Translates FTB Quests quest books and GuideME guides with PLaMo 3 Translate, running locally.
 Press G in the quest book or a guide to translate the open quest or page.
